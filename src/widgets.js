@@ -203,13 +203,11 @@ export function sortHandle({ item, index, count, label, onMove }) {
     event.preventDefault();
     const others = [...row.parentElement.children].filter((el) => el !== row && el.matches('[data-sort-row]'));
     const startY = event.clientY;
-    // The stage is scaled to the window; screen pixels become design pixels for the transform.
-    const scale = row.getBoundingClientRect().height / row.offsetHeight || 1;
     let to = index;
     const clear = () => others.forEach((el) => el.classList.remove('drop-before', 'drop-after'));
     const onPointerMove = (e) => {
       row.classList.add('sorting');
-      row.style.transform = `translateY(${(e.clientY - startY) / scale}px)`;
+      row.style.transform = `translateY(${e.clientY - startY}px)`;
       to = others.filter((el) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; }).length;
       clear();
       if (to === index) return;
@@ -379,16 +377,14 @@ export function dropdown({ labelId, value, options, onChange, align = 'start', b
   };
   // Sits under its button (start- or end-aligned with it), or above it when there is more room there, and is
   // capped to the room in the nearest dialog body or the stage; it scrolls inside only as a last resort.
-  // Measurements are screen pixels, so they are divided by the stage's scale to get CSS pixels.
   const place = () => {
     const stage = document.getElementById('stage');
-    const scale = stage ? stage.getBoundingClientRect().width / stage.offsetWidth || 1 : 1;
     const bounds = (wrap.closest('.dialog-body') || wrap.closest('.dialog') || stage || document.documentElement).getBoundingClientRect();
     const spot = button.getBoundingClientRect();
     const gap = 6;
     const margin = 10;
-    const below = (bounds.bottom - spot.bottom) / scale - gap - margin;
-    const above = (spot.top - bounds.top) / scale - gap - margin;
+    const below = bounds.bottom - spot.bottom - gap - margin;
+    const above = spot.top - bounds.top - gap - margin;
     menu.style.maxHeight = '';
     const natural = menu.scrollHeight + 2;
     const up = natural > below && above > below;

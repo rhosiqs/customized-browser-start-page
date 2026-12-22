@@ -1,7 +1,7 @@
 // Entry point for the new tab page: loads settings, renders the blocks, and wires page-wide keys and sync.
 import { clockLabel, clockParts, relativeZone } from './core.js';
 import { applyAppearance } from './appearance.js';
-import { closeBookmarkPopups, renderBookmarks } from './bookmarks.js';
+import { closeBookmarkPopups, fitBookmarks, renderBookmarks } from './bookmarks.js';
 import { closeDockPopups, renderDock } from './dock.js';
 import { h, isModalOpen } from './dom.js';
 import { closeSearchPopups, focusWebSearch, searchBlock } from './search.js';
@@ -9,20 +9,15 @@ import { closeShortcutPopover, shortcutsBlock } from './shortcuts.js';
 import { initStore, profilesFromOtherTab, reloadFromOtherTab, store, subscribe } from './state.js';
 import { onStorageChanged } from './storage.js';
 
-const DESIGN_WIDTH = 1440;
-const DESIGN_HEIGHT = 810;
 const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const clockEls = { section: null, local: null, seconds: null, am: null, pm: null, date: null, world: [] };
 
-// Scale the 1440-wide design to the window so the page never scrolls (same rule as the design canvas).
-function fitStage() {
-  const stage = document.getElementById('stage');
-  const w = window.innerWidth || DESIGN_WIDTH;
-  const hgt = window.innerHeight || DESIGN_HEIGHT;
-  const scale = Math.min(w / DESIGN_WIDTH, hgt / DESIGN_HEIGHT);
-  stage.style.width = `${w / scale}px`;
-  stage.style.height = `${hgt / scale}px`;
-  stage.style.transform = `scale(${scale})`;
+// The dock wraps to more lines in a narrow window; the page keeps that much room free below its blocks.
+function trackDockHeight() {
+  const dock = document.getElementById('dock');
+  new ResizeObserver(() => {
+    document.getElementById('stage').style.setProperty('--dock-height', `${dock.offsetHeight}px`);
+  }).observe(dock);
 }
 
 function clocksBlock() {
@@ -87,7 +82,8 @@ function trackPageFocus() {
 }
 
 function wireGlobalEvents() {
-  window.addEventListener('resize', fitStage);
+  trackDockHeight();
+  window.addEventListener('resize', fitBookmarks);
   window.addEventListener('focus', trackPageFocus);
   window.addEventListener('blur', trackPageFocus);
   document.addEventListener('focusin', trackPageFocus);
@@ -118,7 +114,6 @@ function wireGlobalEvents() {
 }
 
 async function start() {
-  fitStage();
   await initStore();
   subscribe(render);
   onStorageChanged({

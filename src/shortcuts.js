@@ -68,28 +68,32 @@ function render() {
     }, icon('plus', 14), 'Add')
   );
 
-  const grid = h('div.grid', { style: { gridTemplateColumns: `repeat(${perRow}, minmax(0, 1fr))` } });
+  // The stylesheet fits up to this many columns; a narrow window gets fewer, and the tiles wrap.
+  const grid = h('div.grid');
+  grid.style.setProperty('--per-row', perRow);
   if (!visible.length) {
     grid.append(h('p.empty', {}, shortcuts.length ? 'No shortcuts in this category.'
       : layout.showCategories ? 'No shortcuts yet. Use Add to create one.' : 'No shortcuts yet. Turn on the category row in Settings → Layout to add one.'));
   }
-  visible.forEach((item, index) => {
-    grid.append(view.editing ? editTile(item, visible) : viewTile(item, index % perRow >= perRow - 3));
-  });
+  visible.forEach((item) => grid.append(view.editing ? editTile(item, visible) : viewTile(item)));
 
-  section.classList.toggle('no-head', !layout.showCategories);
   if (layout.showCategories) section.replaceChildren(head, grid);
   else section.replaceChildren(grid, ...(pager ? [h('div.shortcuts-foot', {}, pager)] : []));
-  // The popover opens above its tile; flip it below when that would leave the page.
+  // The popover opens above its tile, from the tile's left edge; flip it below or to the right edge when that
+  // would leave the page or the grid.
   const pop = section.querySelector('.popover');
-  if (pop && pop.getBoundingClientRect().top < 0) pop.classList.add('below');
+  if (pop) {
+    if (pop.getBoundingClientRect().right > grid.getBoundingClientRect().right) pop.classList.replace('left', 'right');
+    const pageTop = document.getElementById('page').getBoundingClientRect().top;
+    if (pop.getBoundingClientRect().top < pageTop) pop.classList.add('below');
+  }
   if (view.focusAfter) {
     section.querySelector(view.focusAfter)?.focus();
     view.focusAfter = null;
   }
 }
 
-function viewTile(item, alignRight) {
+function viewTile(item) {
   const open = view.popoverId === item.id;
   const link = h('a.tile', { href: item.url, title: item.url, draggable: 'false' }, badge(item), h('span.tile-name', {}, item.name));
   const edit = h('button.tile-edit', {
@@ -103,7 +107,7 @@ function viewTile(item, alignRight) {
       if (!open) section.querySelector('.popover input')?.focus();
     }
   }, icon('pencil', 14));
-  const wrap = h('div.tile-wrap', { dataset: { keep: `tile-${item.id}`, id: item.id } }, link, edit, open ? popover(item, alignRight) : null);
+  const wrap = h('div.tile-wrap', { dataset: { keep: `tile-${item.id}`, id: item.id } }, link, edit, open ? popover(item) : null);
   makeDraggable(wrap, item);
   return wrap;
 }
@@ -136,8 +140,6 @@ function makeDraggable(wrap, item) {
     if (event.target.closest('.tile-edit, .remove, .popover, .inline-edit')) return;
     const startX = event.clientX;
     const startY = event.clientY;
-    // The stage is scaled to the window; convert screen pixels back to design pixels for the ghost.
-    const scale = wrap.getBoundingClientRect().width / wrap.offsetWidth || 1;
     let dragging = false;
     let target = null;
     let after = false;
@@ -153,7 +155,7 @@ function makeDraggable(wrap, item) {
         document.documentElement.classList.add('tile-dragging');
       }
       e.preventDefault();
-      wrap.style.transform = `translate(${dx / scale}px, ${dy / scale}px)`;
+      wrap.style.transform = `translate(${dx}px, ${dy}px)`;
       const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tile-wrap[data-id]');
       clearTarget();
       target = under && under !== wrap && section.contains(under) ? under : null;
@@ -190,7 +192,7 @@ function makeDraggable(wrap, item) {
 }
 
 // Quick edit: name, URL, category and color without leaving the grid.
-function popover(item, alignRight) {
+function popover(item) {
   const draft = { ...item, icon: { ...item.icon } };
   const titleId = `pop-${item.id}`;
   const preview = h('span', {});
@@ -255,7 +257,7 @@ function popover(item, alignRight) {
   });
 
   refreshPreview();
-  const el = h(`div.popover.${alignRight ? 'right' : 'left'}`, {
+  const el = h('div.popover.left', {
     role: 'dialog', 'aria-labelledby': titleId,
     onkeydown: (event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); cancel(); }
