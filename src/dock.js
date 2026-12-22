@@ -25,6 +25,14 @@ export function renderDock(nav) {
     }, icon(dark ? 'sun' : 'moon', 20, 1.8)),
     h('button.icon-btn', { type: 'button', 'aria-label': 'Settings', onclick: () => openSettings() }, icon('sliders', 20, 1.8))
   );
+  nav.querySelectorAll('.flyout:not([hidden])').forEach(keepInWindow);
+}
+
+// A flyout opens from its button's left edge; near the window's right edge it moves left just enough to fit.
+function keepInWindow(flyout) {
+  flyout.style.left = '';
+  const over = flyout.getBoundingClientRect().right + 8 - window.innerWidth;
+  if (over > 0) flyout.style.left = `${flyout.offsetLeft - over}px`;
 }
 
 export function closeDockPopups(keep) {
@@ -37,7 +45,9 @@ function setProfilesOpen(open) {
   const wrap = document.querySelector('.profile-switch');
   if (!wrap) return;
   wrap.querySelector('.profile-btn').setAttribute('aria-expanded', String(open));
-  wrap.querySelector('.flyout').hidden = !open;
+  const flyout = wrap.querySelector('.flyout');
+  flyout.hidden = !open;
+  if (open) keepInWindow(flyout);
 }
 
 // The current profile's name on the left of the dock; its menu switches, adds or manages profiles.
@@ -97,7 +107,9 @@ function setOpen(id, pinned) {
   document.querySelectorAll('.launcher').forEach((el) => {
     const on = el.dataset.id === id;
     el.querySelector('.launcher-btn').setAttribute('aria-expanded', String(on));
-    el.querySelector('.flyout').hidden = !on;
+    const flyout = el.querySelector('.flyout');
+    flyout.hidden = !on;
+    if (on) keepInWindow(flyout);
   });
 }
 

@@ -104,7 +104,7 @@ export function segmented({ label, labelledBy, options, value, onChange, classNa
 // Open dialogs, bottom first. A nested dialog opens over the one below it; any other closes them all.
 const modals = [];
 
-// Opens a dialog inside the scaled stage; the page behind it becomes inert until it closes.
+// Opens a dialog inside the stage; the page behind it becomes inert until it closes.
 export function showModal({ labelledBy, className = '', build, onClose, nested = false }) {
   if (!nested) closeAllModals();
   const stage = document.getElementById('stage');

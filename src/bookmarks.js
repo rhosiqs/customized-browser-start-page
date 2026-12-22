@@ -141,18 +141,26 @@ function draw() {
     event.preventDefault();
     move(view.drag, { parentId: view.barId });
   };
-  // Hide what doesn't fit (layout sizes are unscaled, so no stage-scale math is needed) and list it under ».
   requestAnimationFrame(() => {
-    const children = [...list.children];
-    view.overflow = [];
-    if (list.scrollWidth > list.clientWidth) {
-      more.hidden = false;
-      const limit = list.clientWidth;
-      children.forEach((el, i) => {
-        if (el.offsetLeft + el.offsetWidth > limit) { el.hidden = true; view.overflow.push(items[i]); }
-      });
-    }
+    fitBookmarks();
     if (reopen) reopenMenu(reopen);
+  });
+}
+
+// Hides what doesn't fit the bar and lists it under »; runs again whenever the window's width changes.
+export function fitBookmarks() {
+  const list = barEl?.querySelector('.bm-list');
+  if (!list || barEl.hidden) return;
+  const more = barEl.querySelector('.bm-more');
+  const children = [...list.children];
+  children.forEach((el) => { el.hidden = false; });
+  more.hidden = true;
+  view.overflow = [];
+  if (list.scrollWidth <= list.clientWidth) return;
+  more.hidden = false;
+  const limit = list.clientWidth;
+  children.forEach((el, i) => {
+    if (el.offsetLeft + el.offsetWidth > limit) { el.hidden = true; view.overflow.push(view.items[i]); }
   });
 }
 
@@ -355,19 +363,18 @@ function openContext(event, target, { inside = false } = {}) {
     sep(),
     row('Bookmark manager', () => openTab('chrome://bookmarks/', true)));
   const menu = h('div.menu.bm-context', { role: 'menu', 'aria-label': target ? `${target.title} options` : 'Bookmarks bar options' }, ...rows);
-  // At the pointer, in stage units (the stage is scaled), kept inside the bar's width. From the keyboard
-  // (context-menu key, Shift+F10) it opens under the focused item.
+  // At the pointer, kept inside the window. From the keyboard (context-menu key, Shift+F10) it opens under
+  // the focused item.
   const navRect = barEl.getBoundingClientRect();
-  const scale = navRect.width / barEl.offsetWidth || 1;
   const from = event.target.closest('a, button');
   const fromRect = from?.getBoundingClientRect();
   const pointer = event.clientX || event.clientY;
-  const x = pointer ? (event.clientX - navRect.left) / scale : fromRect ? (fromRect.left - navRect.left) / scale : 16;
-  const y = pointer ? (event.clientY - navRect.top) / scale : fromRect ? (fromRect.bottom - navRect.top) / scale : barEl.offsetHeight;
+  const x = pointer ? event.clientX - navRect.left : fromRect ? fromRect.left - navRect.left : 16;
+  const y = pointer ? event.clientY - navRect.top : fromRect ? fromRect.bottom - navRect.top : barEl.offsetHeight;
   setContext({ el: menu, from });
   menu.style.left = `${Math.max(0, Math.min(x, barEl.offsetWidth - 240))}px`;
-  menu.style.top = `${y + 2}px`;
   barEl.append(menu);
+  menu.style.top = `${Math.max(0, Math.min(y + 2, window.innerHeight - menu.offsetHeight - 8))}px`;
   menu.querySelector('.option:not(:disabled)')?.focus();
 }
 

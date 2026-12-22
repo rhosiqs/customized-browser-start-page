@@ -2,6 +2,13 @@
 
 Each version matches the `version` in `manifest.json` and a `vX.Y.Z` git tag.
 
+## v1.16.1 — 2026-12-22
+
+### Fixed
+- The page no longer shrinks or grows with the window. Text, icons and dialogs keep one size, as on Chrome's own new tab page, and browser zoom (Ctrl/⌘ + and −) now works on it. A narrow window gets a narrower column with fewer shortcuts per row, a short one gets tighter spacing, and the page scrolls only when that isn't enough.
+- The clocks, search boxes and shortcuts sit in the middle of the space above the dock. With the category row off, an empty strip was kept below the shortcuts, which pushed everything up; with three rows of shortcuts the clock ended up almost at the top edge.
+- The bookmarks bar works out again which bookmarks fit when the window is resized, and menus, launcher flyouts and dialogs stay inside small windows.
+
 ## v1.16.0 — 2026-11-12
 
 ### Added

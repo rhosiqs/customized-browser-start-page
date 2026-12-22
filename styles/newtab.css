@@ -91,12 +91,15 @@ input:focus-visible { outline-offset: 2px; }
   white-space: nowrap;
 }
 
-/* ---------- Stage: the 1440×810 design scaled to the window ---------- */
+/* ---------- Stage: fills the window ----------
+   Sizes are fixed CSS pixels, as on Chrome's own new tab page: the window's size never scales them, browser zoom does.
+   A smaller window narrows the column, then tightens the spacing, then scrolls the page. */
 
 .stage {
+  --dock-height: 50px;
   position: relative;
+  height: 100%;
   overflow: hidden;
-  transform-origin: 0 0;
   background: var(--bg);
   background-size: cover;
   background-position: center;
@@ -119,17 +122,22 @@ input:focus-visible { outline-offset: 2px; }
 .strip span:nth-child(4) { background: #b68235; }
 
 .page {
+  --edge: 28px;
+  --gutter: clamp(20px, 5.5vw, 80px);
   position: relative;
   height: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 28px 80px 92px;
+  /* The column is at most 1080px wide; the page itself spans the window so its scrollbar sits at the edge. */
+  padding: var(--edge) max(var(--gutter), calc((100% - 1080px) / 2)) calc(var(--dock-height) + 14px + var(--edge));
   display: flex;
   flex-direction: column;
-  /* Blocks keep fixed gaps and sit centered as one group in the space above the dock. */
-  justify-content: center;
   gap: 32px;
+  overflow: hidden auto;
 }
+/* Blocks keep fixed gaps and sit centered as one group in the space above the dock. Auto margins, unlike
+   justify-content, never push the top out of reach when the page has to scroll. */
+.page > * { flex: none; }
+.page > :first-child { margin-top: auto; }
+.page > :last-child { margin-bottom: auto; }
 
 /* ---------- Bookmarks bar (optional, Settings › Layout) ---------- */
 
@@ -148,7 +156,9 @@ input:focus-visible { outline-offset: 2px; }
   border-bottom: 1px solid var(--divider);
 }
 .bookmarks[hidden] { display: none; }
-.stage.has-bookmarks .page { padding-top: 44px; }
+/* An open menu can reach down to the dock in a short window; it goes over it. */
+.bookmarks:has(.menu) { z-index: 9; }
+.stage.has-bookmarks .page { height: calc(100% - 34px); margin-top: 34px; }
 .bm-list { flex: 1; min-width: 0; display: flex; gap: 2px; overflow: hidden; }
 .bm-item {
   flex: none;
@@ -172,7 +182,7 @@ input:focus-visible { outline-offset: 2px; }
 .bm-icon { width: 14px; height: 14px; flex: none; object-fit: contain; }
 .bm-more { padding: 0 6px; }
 .bm-note { padding: 0 8px; font-size: 13px; color: var(--muted); }
-.bm-menu { top: calc(100% + 2px); width: 260px; max-height: 560px; overflow-y: auto; }
+.bm-menu { top: calc(100% + 2px); width: 260px; max-height: min(560px, calc(100vh - 52px)); overflow-y: auto; }
 .bm-menu .option { color: var(--ink); text-decoration: none; min-height: 32px; font-size: 13px; }
 .bm-menu .option svg { flex: none; color: var(--muted); }
 .bm-empty { margin: 0; padding: 6px 10px 8px; font-size: 14px; color: var(--muted); }
@@ -347,10 +357,9 @@ input:focus-visible { outline-offset: 2px; }
   padding-bottom: 10px;
   border-bottom: 1px solid var(--divider);
 }
-/* Without the bar, the space it took (36px buttons + 10px padding + 1px rule + 14px gap) stays below the grid,
-   so the grid moves up while the blocks around it keep their places. Page arrows, when needed, sit in that space. */
-.shortcuts.no-head { position: relative; padding-bottom: 61px; }
-.shortcuts-foot { position: absolute; right: 0; bottom: 12px; }
+/* Without the bar, page arrows, when needed, sit below the grid; nothing else is kept free there, so the blocks
+   stay centered. */
+.shortcuts-foot { display: flex; justify-content: flex-end; }
 .shortcuts-foot .pager { margin-right: 0; }
 .shortcuts-head h2 { margin: 0 12px 0 0; font-size: 20px; font-weight: 700; letter-spacing: 0.08em; }
 .chips { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -404,7 +413,12 @@ input:focus-visible { outline-offset: 2px; }
 .pill.small.primary { padding-left: 10px; }
 .pill[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 
-.grid { display: grid; gap: 8px; }
+/* Up to --per-row columns; fewer when a column would get narrower than 80px. */
+.grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(max(80px, calc((100% - (var(--per-row) - 1) * 8px) / var(--per-row) - 0.1px)), 1fr));
+}
 .tile-wrap { position: relative; touch-action: none; user-select: none; }
 .tile {
   display: flex;
@@ -528,13 +542,17 @@ input:focus-visible { outline-offset: 2px; }
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 4px 8px;
   background: var(--surface);
   border: 1px solid var(--divider);
-  border-radius: 999px;
+  border-radius: 25px;
 }
 .launcher { position: relative; }
 .launcher-btn {
@@ -611,6 +629,8 @@ input:focus-visible { outline-offset: 2px; }
 .flyout[hidden] { display: none; }
 .flyout-card {
   width: 288px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -657,7 +677,8 @@ input:focus-visible { outline-offset: 2px; }
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  max-height: calc(100% - 80px);
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
   border-radius: 18px;
   background: var(--bg);
   color: var(--ink);
@@ -872,7 +893,7 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; font-size: 14px; font-we
 
 /* Settings: sections listed down the left, the chosen one on the right. */
 /* The head is one short line (title, then the profile it edits) so the section gets the height. */
-.settings { width: 880px; height: calc(100% - 32px); max-height: calc(100% - 32px); }
+.settings { width: 880px; height: min(860px, calc(100% - 32px)); }
 .settings .dialog-head { padding: 10px 20px 10px 28px; }
 .settings .dialog-head .titles { flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 14px; }
 .settings .dialog-head h1 { font-size: 22px; line-height: 1.3; letter-spacing: 0.1em; }
@@ -1055,6 +1076,39 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; font-size: 14px; font-we
 }
 .toast[hidden] { display: none; }
 .toast-action { margin-left: 12px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; }
+
+/* ---------- Smaller windows ---------- */
+
+/* Short: tighter spacing first, so the page scrolls only when that isn't enough. */
+@media (max-height: 800px) {
+  .page { --edge: 12px; gap: 16px; }
+  .search { gap: 6px; }
+  .clock-local { gap: 2px; }
+  /* The 72px time box and its period label (see Clocks), at 56px. */
+  .clock-local .time { font-size: 56px; }
+  .clock-local .period { padding: 5px 0 7px; }
+  .clock-local .seconds { font-size: 26px; }
+  .shortcuts { gap: 8px; }
+  .shortcuts-head { padding-bottom: 6px; }
+  .grid { row-gap: 4px; }
+  .tile { padding: 8px 6px 6px; }
+}
+
+/* Narrow: the world clocks go under the local one, and Settings' sections above their content. */
+@media (max-width: 800px) {
+  .clocks, .world { flex-wrap: wrap; gap: 12px 0; }
+  .settings-main { flex-direction: column; }
+  .tabs { width: auto; flex-direction: row; overflow-x: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--divider); }
+  .tab { flex: none; }
+}
+
+/* Very narrow: the search boxes take the whole column (their names stay for screen readers), and a setting goes
+   under its label. */
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .search-row { grid-template-columns: minmax(0, 1fr); }
+  .search-row > .kicker { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

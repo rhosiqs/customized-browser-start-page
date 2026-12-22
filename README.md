@@ -1,7 +1,7 @@
 # Start Page — Chrome New Tab Extension
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.16.0-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.16.1-blue">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -27,6 +27,7 @@ A Chrome extension (Manifest V3) that replaces the new tab page with a calm, loc
 - **Settings** — five sections listed down the side: Appearance (colors and page layout), Search (engines and history), Clocks, Links (shortcuts and launchers) and Profiles (profiles and backups). Changes stay a draft until you save, and what stops a save is named next to the Save button.
 - **Data** — export the current profile or all profiles to JSON, YAML, TOML or text, named `<date>-<profile or all>.<ext>`; imports are reviewed (fixed, skipped; choose which profiles; merge, replace or separate as new profiles) before anything changes. A backup restores every setting, icons included; merging takes the file's version of any shortcut or launcher you already have and keeps the rest.
 - **Bookmarks bar (optional)** — Settings → Appearance can show your browser's bookmarks bar across the top of the page, with website icons and a thin line under it as in Chrome. It works like Chrome's own bar: pointing at a folder opens its menu (subfolders open inside it), bookmarks that don't fit go under », and right-clicking a bookmark, a folder or the bar opens a menu to open in a new tab or window, open all of a folder, edit or rename, delete (with Undo), add a page or folder, or open the bookmark manager. Drag a bookmark to reorder it or drop it on a folder to move it there. Changes show up in Chrome at once, and the other way round. Only `http(s)` bookmarks are listed. Chrome doesn't let extensions hide its own bookmarks bar; turn that off with Ctrl+Shift+B (⌘+Shift+B on Mac).
+- **Sizing** — text and icons keep the same size in every window, as on Chrome's own new tab page, and follow browser zoom (Ctrl/⌘ + and −). The clocks, search boxes and shortcuts sit centered above the dock. A narrow window gets a narrower column with fewer shortcuts per row; a short one gets tighter spacing, then scrolls.
 - Keyboard: `/` focuses web search; `Esc` closes menus and dialogs; Ctrl/⌘ + Enter or click opens in a new tab.
 
 ## Install (unpacked)
@@ -73,7 +74,7 @@ For quick UI work outside the extension, serve the folder (`python3 -m http.serv
 | `manifest.json` | Extension manifest: new tab override, permissions (including the optional page reading for the name prefill), icons. |
 | `newtab.html` | Page shell: stage, main column, dock. |
 | `styles/newtab.css` | Design tokens (light/dark, accents) and all component styles. |
-| `src/main.js` | Entry: loads settings, renders blocks, stage scaling, page-wide keys, cross-tab sync. |
+| `src/main.js` | Entry: loads settings, renders blocks, page-wide keys, cross-tab sync. |
 | `src/core.js` | Pure logic: routing, validation, normalization, merge, import/export. |
 | `src/storage.js` | `chrome.storage.local` (or `localStorage`) persistence and favicon URLs. |
 | `src/state.js` | In-memory profiles/settings/history store with save-and-notify updates and profile actions. |
