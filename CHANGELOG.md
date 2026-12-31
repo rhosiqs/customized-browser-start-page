@@ -2,6 +2,31 @@
 
 Each version matches the `version` in `manifest.json` and a `vX.Y.Z` git tag.
 
+## v1.17.0 — 2026-12-31
+
+### Added
+- Undo: removing a shortcut, launcher, link, search engine or world clock in Settings, and clearing the search history, shows a message with Undo for 8 seconds.
+- World clocks can be added by many more cities, in English or Chinese (Boston, San Francisco, 台北, 舊金山), and two cities in the same time zone can both be listed.
+- What stops a save is marked on its section in Settings, and clicking the message next to the Save button goes to the field to fix.
+- Long lists scroll while you drag a row near their top or bottom edge; Esc cancels the drag.
+
+### Changed
+- A new search engine moves on to its address when you press Enter in its name, and a new or duplicated profile starts with its name ready to type.
+- The import review opens over Settings, so Cancel goes back there.
+- In a very narrow window, Settings' sections share one row with each icon above its name, so none is hidden.
+- Moving or renaming a row in Settings no longer loads every website icon again, and typing stays quick with a large background image.
+
+### Fixed
+- Saving Settings no longer overwrites what another tab saved meanwhile: only what you changed is applied. If the profile being edited is deleted in another tab, Settings closes instead of saving into a different profile.
+- When the storage is full, the page says the change was not saved. It used to say “Settings saved” and lose the change on the next new tab.
+- Esc closes Settings after any click, and the keyboard stays on the control you used after a change.
+- The color popup is no longer cut off at the edges of the dialog or the window.
+- Renaming a profile no longer drops the theme and color preview of unsaved changes.
+- Names are no longer shortened after a reload: each field stops at the length that is kept. Shortcuts with the same name and address are no longer merged into one on a reload; only an import does that.
+- Two profiles can't have the same name; the second gets a number.
+- The message about an unknown city goes away when you type again.
+- Enter and Esc used to confirm or cancel Chinese (or other input method) text no longer end the edit or close the dialog.
+
 ## v1.16.2 — 2026-12-31
 
 ### Fixed

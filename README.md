@@ -1,7 +1,7 @@
 # Start Page — Chrome New Tab Extension
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.16.2-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.17.0-blue">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -13,7 +13,7 @@ A Chrome extension (Manifest V3) that replaces the new tab page with a calm, loc
 
 ## Features
 
-- **Clocks** — local time (12- or 24-hour; seconds shown smaller, on by default) and date plus configurable world clocks (UTC, PDT and EDT by default) with day and offset (“Tomorrow · +1h”). A clock shows its zone abbreviation, which follows daylight saving (PDT ↔ PST), unless you give it a label. Add one by abbreviation (PDT, CST, CET, JST…), city or zone name.
+- **Clocks** — local time (12- or 24-hour; seconds shown smaller, on by default) and date plus configurable world clocks (UTC, PDT and EDT by default) with day and offset (“Tomorrow · +1h”). A clock shows its zone abbreviation, which follows daylight saving (PDT ↔ PST), unless you give it a label. Add one by abbreviation (PDT, CST, CET, JST…), city in English or Chinese (Boston, 台北…) or zone name.
 - **Three search boxes** — Web, AI and Academic, each with its own engine list and default (an engine list can be shown on all profiles). Picking another engine from the box menu lasts for that tab only; a new tab starts on the default. Any box opens `http(s)` links directly and sends DOIs (`10.x/…`, `doi:…`, `doi.org/…`) to doi.org; other schemes such as `javascript:` are blocked.
 - **Suggestions** — recent queries from local history, plus web suggestions (Datamuse) in the Web box. ↑ ↓ to move, Enter to choose, Esc to close.
 - **Shortcuts** — optional categories with filter chips (the category row, with its Edit and Add buttons, can be turned off in Settings → Appearance; the shortcuts then move up into its place), paging (rows × per row), drag any tile to reorder, a quick-edit popover on each tile (with delete and New category…), a full editor (name, address, category, icon, and whether it shows on all profiles; the name is filled in from the website when you enter the address), an Add group button in Edit mode, an Edit mode with remove buttons and arrow-key reordering, and a Shortcuts list in Settings → Links that lists every shortcut to reorder, edit (in the same editor) or remove.
@@ -24,7 +24,7 @@ A Chrome extension (Manifest V3) that replaces the new tab page with a calm, loc
 - **Appearance** — light, dark or system theme; green, brown or ink accent; solid, gradient or image background, with separate background colors for the light and dark themes (dark defaults to #333333).
 - **Edit in place** — click a name or address where it is shown to change it there, without opening an editor: every name and address listed in Settings (shortcuts, launchers and their links, search engines, world clocks, profiles), a launcher's title in its dock flyout, and a shortcut's name in the page's Edit mode. Click elsewhere or press Enter to keep the change; Esc cancels.
 - **Colors** — every color picker (accent, background, icons) shows two base colors and a + button; the + opens the other preset colors, a palette with a column for each hue from light to dark, a row of the current color lighter and darker, the browser's color picker and a field for any #HEX color.
-- **Settings** — five sections listed down the side: Appearance (colors and page layout), Search (engines and history), Clocks, Links (shortcuts and launchers) and Profiles (profiles and backups). Changes stay a draft until you save, and what stops a save is named next to the Save button.
+- **Settings** — five sections listed down the side: Appearance (colors and page layout), Search (engines and history), Clocks, Links (shortcuts and launchers) and Profiles (profiles and backups). Changes stay a draft until you save, and removing something can be undone. What stops a save is named next to the Save button (click it to go there) and marked on its section. Changes saved in another tab meanwhile are kept, and if the storage is full the page says so instead of dropping a change silently.
 - **Data** — export the current profile or all profiles to JSON, YAML, TOML or text, named `<date>-<profile or all>.<ext>`; imports are reviewed (fixed, skipped; choose which profiles; merge, replace or separate as new profiles) before anything changes. A backup restores every setting, icons included; merging takes the file's version of any shortcut or launcher you already have and keeps the rest.
 - **Bookmarks bar (optional)** — Settings → Appearance can show your browser's bookmarks bar across the top of the page, with website icons and a thin line under it as in Chrome. It works like Chrome's own bar: pointing at a folder opens its menu (subfolders open inside it), bookmarks that don't fit go under », and right-clicking a bookmark, a folder or the bar opens a menu to open in a new tab or window, open all of a folder, edit or rename, delete (with Undo), add a page or folder, or open the bookmark manager. Drag a bookmark to reorder it or drop it on a folder to move it there. Changes show up in Chrome at once, and the other way round. Only `http(s)` bookmarks are listed. Chrome doesn't let extensions hide its own bookmarks bar; turn that off with Ctrl+Shift+B (⌘+Shift+B on Mac).
 - **Sizing** — text and icons keep the same size in every window, as on Chrome's own new tab page, and follow browser zoom (Ctrl/⌘ + and −). The clocks, search boxes and shortcuts sit centered above the dock. A narrow window gets a narrower column with fewer shortcuts per row; a short one gets tighter spacing, then scrolls.
@@ -63,7 +63,7 @@ No dependencies. Node.js is needed only for the checks:
 npm run verify   # syntax check + unit tests
 ```
 
-The tests cover URL/DOI routing, engine templates, history, clocks, settings normalization and import reporting, profile list repair, merge, and every export format.
+The tests cover URL/DOI routing, engine templates, history, clocks, settings normalization and import reporting, profile list repair, merging (imports, and edits made in two tabs), the city list, popup placement, and every export format.
 
 For quick UI work outside the extension, serve the folder (`python3 -m http.server`) and open `newtab.html`; settings then fall back to `localStorage` and website icons fall back to letters.
 
@@ -76,6 +76,7 @@ For quick UI work outside the extension, serve the folder (`python3 -m http.serv
 | `styles/newtab.css` | Design tokens (light/dark, accents) and all component styles. |
 | `src/main.js` | Entry: loads settings, renders blocks, page-wide keys, cross-tab sync. |
 | `src/core.js` | Pure logic: routing, validation, normalization, merge, import/export. |
+| `src/cities.js` | City names (English and Chinese) and their time zones, for adding clocks. |
 | `src/storage.js` | `chrome.storage.local` (or `localStorage`) persistence and favicon URLs. |
 | `src/state.js` | In-memory profiles/settings/history store with save-and-notify updates and profile actions. |
 | `src/search.js`, `src/shortcuts.js`, `src/dock.js` | Main page blocks. |
@@ -83,7 +84,7 @@ For quick UI work outside the extension, serve the folder (`python3 -m http.serv
 | `src/shortcut-editor.js`, `src/settings.js`, `src/import-review.js`, `src/icon-picker.js` | Dialogs, including the shared icon picker. |
 | `src/dom.js`, `src/widgets.js`, `src/appearance.js` | DOM helpers, shared widgets, theme application. |
 | `icons/` | Extension icons. |
-| `tests/core.test.js` | Node tests for `src/core.js`. |
+| `tests/core.test.js`, `tests/cities.test.js` | Node tests for `src/core.js` and the city list. |
 
 ## License
 
