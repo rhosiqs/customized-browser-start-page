@@ -41,4 +41,4 @@ The UI is designed in the claude.ai Design canvas "Browser Start Page" (https://
 - The version badge at the top of `README.md` must show the new tag on every release.
 - Every version gets release notes: a section in `CHANGELOG.md`, with the same notes in the annotated tag message.
 - One bug → one patch bump. Don't spread a single fix over several patch versions. New features or behavior changes bump the minor version.
-- `plugin` is the main branch, and `archive/*` tags hold old lines (`archive/main` is the abandoned web version). Do work on a branch, and **ask the user before merging into or pushing `plugin`, or pushing tags**.
+- `plugin` is the main branch, and `archive/*` tags hold old lines (`archive/main` is the abandoned web version). Do work on a branch. Once it is finished and `npm run verify` passes, **merge it into `plugin`, tag the release, and push `plugin` and the tag without asking**. Still ask before force-pushing, rewriting history, or deleting branches or tags.
