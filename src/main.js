@@ -1,13 +1,14 @@
 // Entry point for the new tab page: loads settings, renders the blocks, and wires page-wide keys and sync.
-import { clockLabel, clockParts, relativeZone } from './core.js';
+import { clockLabel, clockParts, isEqual, relativeZone } from './core.js';
 import { applyAppearance } from './appearance.js';
 import { closeBookmarkPopups, fitBookmarks, renderBookmarks } from './bookmarks.js';
 import { closeDockPopups, renderDock } from './dock.js';
-import { h, isModalOpen } from './dom.js';
+import { closeAllModals, h, isModalOpen } from './dom.js';
 import { closeSearchPopups, focusWebSearch, searchBlock } from './search.js';
 import { closeShortcutPopover, shortcutsBlock } from './shortcuts.js';
-import { initStore, profilesFromOtherTab, reloadFromOtherTab, store, subscribe } from './state.js';
+import { activeProfile, initStore, onSaveFailed, profilesFromOtherTab, reloadFromOtherTab, store, subscribe } from './state.js';
 import { onStorageChanged } from './storage.js';
+import { toast } from './widgets.js';
 
 const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const clockEls = { section: null, local: null, seconds: null, am: null, pm: null, date: null, world: [] };
@@ -116,19 +117,27 @@ function wireGlobalEvents() {
 async function start() {
   await initStore();
   subscribe(render);
+  onSaveFailed((error) => {
+    const full = /quota/i.test(`${error?.name} ${error?.message}`);
+    toast(full ? 'Not saved: the storage for this page is full. Remove a background image, uploaded icons or a profile.' : 'Not saved: the browser refused to store the change.', null, 8000);
+  });
   onStorageChanged({
     onProfiles: (profiles) => {
-      if (JSON.stringify(profiles) === JSON.stringify(store.profiles)) return;
-      // An open dialog keeps editing the profile it opened on.
+      if (isEqual(profiles, store.profiles)) return;
+      // An open dialog keeps editing the profile it opened on. If that profile is gone, so is what it was editing.
+      if (isModalOpen() && !profiles.list.some((p) => p.id === store.profiles.active)) {
+        const { name } = activeProfile();
+        closeAllModals();
+        toast(`The ${name} profile was deleted in another tab.`);
+      }
       profilesFromOtherTab(profiles, { keepActive: isModalOpen() });
     },
-    // Don't swap settings underneath an open dialog; the next change after it closes will catch up.
+    // Always followed, also under an open dialog, so nothing saved here is based on old settings. Settings merges its
+    // draft over them when it saves (mergeEdits).
     onSettings: (profileId) => {
-      if (profileId === store.profiles.active && !isModalOpen()) reloadFromOtherTab();
+      if (profileId === store.profiles.active) reloadFromOtherTab();
     },
-    onShared: () => {
-      if (!isModalOpen()) reloadFromOtherTab();
-    }
+    onShared: reloadFromOtherTab
   });
   wireGlobalEvents();
   render();

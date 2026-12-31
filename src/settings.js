@@ -1,15 +1,17 @@
 // Settings dialog. Edits stay in a draft until Save; appearance changes preview live and revert on Discard or close.
 import {
-  ACCENTS, BACKGROUND_IMAGE_LIMIT, BLOCKS, FORMATS, PROFILE_NAME_MAX, SEARCH_BOXES,
-  ZONE_ABBREVIATION_LIST, blankLauncher, changedSharedItems, clockLabel, clone, createId, hostOf, sharedEditPrompt, profileIcon, isValidEngineUrl, isValidTimeZone, moveItem, normalizeHttpUrl, backupFileName, serialize, zoneFromAbbreviation
+  ACCENTS, BACKGROUND_IMAGE_LIMIT, BLOCKS, FORMATS, NAME_MAX, PROFILE_NAME_MAX, SEARCH_BOXES, ZONE_ABBREVIATION_LIST,
+  backupFileName, blankLauncher, changedSharedItems, clockLabel, clone, createId, findZone, hostOf, isEqual, isValidEngineUrl, mergeEdits,
+  moveItem, normalizeHttpUrl, normalizeSettings, profileIcon, serialize, sharedEditPrompt
 } from './core.js';
-import { applyAppearance, isDark } from './appearance.js';
+import { CITIES } from './cities.js';
+import { applyAppearance, isDark, previewAppearance } from './appearance.js';
 import { h, icon, readImageFile, segmented, showModal } from './dom.js';
 import { requestBookmarkAccess } from './bookmarks.js';
 import { openIconPicker } from './icon-picker.js';
 import { pickImportFile } from './import-review.js';
 import { openShortcutEditor, suggestSiteName } from './shortcut-editor.js';
-import { activeProfile, backupOf, clearHistory, createProfile, deleteProfile, renameProfile, setProfileIcon, store, switchProfile, update } from './state.js';
+import { activeProfile, backupOf, clearHistory, createProfile, deleteProfile, renameProfile, setProfileIcon, store, subscribe, switchProfile, update } from './state.js';
 import { badge, colorChoice, iconButton, inlineText, launcherFaceStyle, launcherMark, sortHandle, stepper, toast } from './widgets.js';
 
 // The sections, listed down the left of the dialog. Each groups what used to be separate tabs: Appearance has
@@ -28,7 +30,9 @@ const PRESETS = {
   dark: ['#1d1c1b', '#282725', '#3a270d', '#2b2117', '#213324']
 };
 
-export function openSettings({ tab = 'Appearance', launcherId = null, addLauncher = false } = {}) {
+const insertAt = (list, index, item) => [...list.slice(0, index), item, ...list.slice(index)];
+
+export function openSettings({ tab = 'Appearance', launcherId = null, addLauncher = false, renameProfile: startRename = false } = {}) {
   const ui = { tab: TABS.some((t) => t.name === tab) ? tab : 'Appearance', links: launcherId || addLauncher ? 'launchers' : 'shortcuts', engineBox: 'web', format: 'json', scope: 'current', expanded: launcherId, saved: clone(store.settings) };
   let draft = clone(store.settings);
   if (addLauncher) {
@@ -37,14 +41,22 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
     ui.expanded = fresh.id;
   }
 
-  const dirty = () => JSON.stringify(draft) !== JSON.stringify(ui.saved);
+  const dirty = () => !isEqual(draft, ui.saved);
+  const canClose = () => !dirty() || window.confirm('Discard unsaved settings changes?');
+  // Run when the dialog closes.
+  const cleanUp = [];
 
   showModal({
     labelledBy: 'set-title',
     className: 'settings',
-    onClose: () => applyAppearance(store.settings),
+    canClose,
+    onClose: () => {
+      cleanUp.forEach((fn) => fn());
+      previewAppearance(null);
+      applyAppearance(store.settings);
+    },
     build(dialog, close) {
-      const tabs = h('div.tabs', { role: 'tablist', 'aria-label': 'Settings sections', 'aria-orientation': 'vertical' });
+      const tabs = h('div.tabs', { role: 'tablist', 'aria-label': 'Settings sections' });
       const panel = h('div.dialog-body', { role: 'tabpanel', id: 'settings-panel', tabindex: '-1' });
       const status = h('span.status', { role: 'status' });
       // Names the profile these settings belong to.
@@ -53,64 +65,156 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
       const discard = h('button.btn.outline', { type: 'button' }, 'Discard');
       const save = h('button.btn.primary', { type: 'button' }, 'Save');
 
-      const touch = () => {
-        const changed = dirty();
-        status.className = `status${changed ? ' dirty' : ''}`;
-        // What stops Save is said here, next to the button it disables.
-        const problem = changed ? problems() : '';
-        status.replaceChildren(h('span.dot', { 'aria-hidden': 'true' }), problem || (changed ? 'Unsaved changes' : 'All changes saved'));
-        discard.disabled = !changed;
-        save.disabled = !changed || Boolean(problem);
-        applyAppearance(draft);
-      };
-
+      // What stops Save: the section it is in, what to say, and how to get to it. show() opens the right list and
+      // returns the control to fix.
       const problems = () => {
-        for (const box of Object.keys(SEARCH_BOXES)) {
-          if (draft.engines[box].list.some((e) => !e.name.trim() || !isValidEngineUrl(e.url))) return 'Every search engine needs a name and an address with %s.';
+        const found = [];
+        for (const [box, meta] of Object.entries(SEARCH_BOXES)) {
+          for (const engine of draft.engines[box].list) {
+            if (engine.name.trim() && isValidEngineUrl(engine.url)) continue;
+            found.push({
+              tab: 'Search', text: `The ${meta.kicker} engine “${engine.name}” needs an address with %s.`,
+              show: () => { ui.engineBox = box; return `[data-engine-id="${CSS.escape(engine.id)}"] .sub .inline-text`; }
+            });
+          }
         }
         for (const group of draft.launchers) {
-          if (!group.name.trim()) return 'Every launcher needs a name.';
-          if (group.links.some((l) => !l.name.trim() || !normalizeHttpUrl(l.url).ok)) return `Every link in ${group.name} needs a name and an address.`;
+          group.links.forEach((link, i) => {
+            const named = Boolean(link.name.trim());
+            if (named && normalizeHttpUrl(link.url).ok) return;
+            found.push({
+              tab: 'Links', text: `A link in ${group.name} needs ${named ? 'an address' : 'a name'}.`,
+              show: () => {
+                ui.links = 'launchers';
+                ui.expanded = group.id;
+                return `.launcher-editor [data-link-index="${i}"] .${named ? 'link-url' : 'link-name'}`;
+              }
+            });
+          });
         }
-        return '';
+        return found;
+      };
+      const showProblem = (problem) => {
+        const selector = problem.show();
+        openTab(problem.tab);
+        const target = panel.querySelector(selector);
+        target?.scrollIntoView({ block: 'center' });
+        if (target?.matches('input')) target.focus();
+        else target?.click();
       };
 
-      const requestClose = () => {
-        if (dirty() && !window.confirm('Discard unsaved settings changes?')) return;
-        close();
+      let shownStatus = '';
+      const touch = () => {
+        const changed = dirty();
+        const blocking = changed ? problems() : [];
+        // What stops Save is said here, next to the button it disables, and marked on its section; a click goes there.
+        const [problem] = blocking;
+        const text = problem?.text || (changed ? 'Unsaved changes' : 'All changes saved');
+        if (text !== shownStatus) {
+          shownStatus = text;
+          status.className = `status${changed ? ' dirty' : ''}`;
+          status.replaceChildren(h('span.dot', { 'aria-hidden': 'true' }), problem
+            ? h('button.status-link', { type: 'button', title: 'Show it', onclick: () => { const [first] = problems(); if (first) showProblem(first); } }, text)
+            : text);
+        }
+        for (const [name, button] of tabButtons) {
+          const bad = blocking.some((p) => p.tab === name);
+          button.querySelector('.tab-mark').hidden = !bad;
+        }
+        discard.disabled = !changed;
+        save.disabled = !changed || blocking.length > 0;
+        previewAppearance(draft);
       };
 
-      const renderTabs = () => {
-        const names = TABS.map((t) => t.name);
-        tabs.replaceChildren(...TABS.map(({ name, icon: mark }) => h('button.tab', {
-          type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(ui.tab === name), 'aria-controls': 'settings-panel',
-          tabindex: ui.tab === name ? '0' : '-1',
-          onclick: () => { ui.tab = name; renderTabs(); renderPanel(); panel.scrollTop = 0; },
-          onkeydown: (event) => {
-            const i = names.indexOf(name);
-            const next = event.key === 'ArrowDown' ? names[(i + 1) % names.length] : event.key === 'ArrowUp' ? names[(i - 1 + names.length) % names.length] : null;
-            if (!next) return;
-            event.preventDefault();
-            ui.tab = next;
-            renderTabs();
-            renderPanel();
-            panel.scrollTop = 0;
-            tabs.querySelector(`#tab-${next}`).focus();
-          }
-        }, icon(mark, 18), name)));
-        panel.setAttribute('aria-labelledby', `tab-${ui.tab}`);
-      };
+      const requestClose = () => { if (canClose()) close(); };
 
+      // The section list stays; choosing a section only moves the marks, so focus stays on it.
+      const tabButtons = new Map(TABS.map(({ name, icon: mark }) => [name, h('button.tab', {
+        type: 'button', role: 'tab', id: `tab-${name}`, 'aria-controls': 'settings-panel',
+        onclick: () => openTab(name),
+        onkeydown: (event) => {
+          const names = TABS.map((t) => t.name);
+          const i = names.indexOf(name);
+          // Up and down follow the list at the side, left and right the row it becomes in a narrow window.
+          const next = {
+            ArrowDown: names[(i + 1) % names.length], ArrowRight: names[(i + 1) % names.length],
+            ArrowUp: names.at(i - 1), ArrowLeft: names.at(i - 1), Home: names[0], End: names.at(-1)
+          }[event.key];
+          if (!next) return;
+          event.preventDefault();
+          openTab(next);
+          tabButtons.get(next).focus();
+        }
+      }, icon(mark, 18), h('span.tab-name', {}, name), h('span.tab-mark', { hidden: true }, icon('alert', 16, 2.2), h('span.sr-only', {}, 'Needs a fix')))]));
+      tabs.append(...tabButtons.values());
+      const openTab = (name) => {
+        ui.tab = name;
+        for (const [key, button] of tabButtons) {
+          button.setAttribute('aria-selected', String(key === name));
+          button.tabIndex = key === name ? 0 : -1;
+        }
+        panel.setAttribute('aria-labelledby', `tab-${name}`);
+        renderPanel();
+        panel.scrollTop = 0;
+      };
+      const sideways = window.matchMedia('(max-width: 800px)');
+      const orient = () => tabs.setAttribute('aria-orientation', sideways.matches ? 'horizontal' : 'vertical');
+      orient();
+      sideways.addEventListener('change', orient);
+      cleanUp.push(() => sideways.removeEventListener('change', orient));
+
+      // The control to focus after a re-render: the same one by its data-focus-key, else its neighbour (the other end of
+      // a stepper, the row before a removed last row), else the section itself, so the keyboard never leaves the dialog.
+      const refocus = (key) => {
+        const find = (k) => panel.querySelector(`[data-focus-key="${CSS.escape(k)}"]:not(:disabled)`);
+        const [, start, number] = /^(.*:)(-?\d+)$/.exec(key) || [];
+        const neighbour = !start ? null : start.startsWith('remove-') ? find(`${start}${number - 1}`) : find(`${start}${-number}`);
+        ((key && find(key)) || neighbour || panel).focus({ preventScroll: true });
+      };
       const renderPanel = () => {
         const builders = { Appearance: appearanceSection, Search: searchSection, Clocks: clocksSection, Links: linksSection, Profiles: profilesSection };
         const scroll = panel.scrollTop;
-        // A control that re-renders the panel (a switch, a stepper, Make default) keeps focus through its data-focus-key.
-        const focusKey = panel.contains(document.activeElement) ? document.activeElement.dataset.focusKey : '';
+        const focused = panel.contains(document.activeElement) ? document.activeElement : null;
         panel.replaceChildren(...builders[ui.tab]().flat().filter(Boolean));
         panel.scrollTop = scroll;
-        if (focusKey) panel.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)?.focus();
+        if (focused) refocus(focused.dataset.focusKey || '');
         touch();
       };
+
+      // Icons are kept between re-renders: moving or renaming one row doesn't load every website icon again.
+      // look is what the icon is drawn from; a change to it draws a new one.
+      const icons = new Map();
+      const keepIcon = (key, look, draw) => {
+        const kept = icons.get(key);
+        if (kept && isEqual(kept.look, look)) return kept.el;
+        const el = draw();
+        icons.set(key, { look, el });
+        return el;
+      };
+
+      // Takes away the "Removed …, Undo" toast once the draft it belongs to is saved, dropped or replaced.
+      let dismissUndo = () => {};
+      cleanUp.push(() => dismissUndo());
+      const removed = (name, undo) => {
+        dismissUndo = toast(`Removed ${name}`, { label: 'Undo', run: () => { change(undo); panel.focus({ preventScroll: true }); } });
+      };
+      const resetDraft = () => {
+        dismissUndo();
+        ui.saved = clone(store.settings);
+        draft = clone(store.settings);
+      };
+
+      // Another tab saved this profile: with nothing edited here the dialog just shows the new settings. An edited
+      // draft stays as it is and is merged over them on Save.
+      let seen = store.settings;
+      cleanUp.push(subscribe(() => {
+        if (store.settings === seen) return;
+        seen = store.settings;
+        const typing = panel.contains(document.activeElement) && document.activeElement.matches('input');
+        if (dirty() || typing || dialog.closest('[inert]')) return;
+        resetDraft();
+        renderPanel();
+      }));
 
       // Re-render the panel after a structural change; text edits only call touch().
       const change = (fn) => { fn(); renderPanel(); };
@@ -125,7 +229,10 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
       const toggle = ({ on, label, key, describedBy = null, onclick }) => h('button.switch', {
         type: 'button', role: 'switch', 'aria-checked': String(Boolean(on)), 'aria-describedby': describedBy, dataset: { focusKey: key }, onclick
       }, h('span.track', { 'aria-hidden': 'true' }, h('span.knob')), label);
-      const removeButton = (label, onclick, props = {}) => h('button.icon-btn', { type: 'button', 'aria-label': label, title: 'Remove', onclick, ...props }, icon('trash', 16));
+      // key names the list and the row's place in it (see refocus).
+      const removeButton = (label, key, onclick, props = {}) => h('button.icon-btn', {
+        type: 'button', 'aria-label': label, title: 'Remove', dataset: { focusKey: `remove-${key}` }, onclick, ...props
+      }, icon('trash', 16));
       // A warning on the row it is about; sync() shows or hides it after an edit in place.
       const rowWarning = (text, isBad) => {
         const el = h('span.row-msg', { hidden: !isBad() }, icon('alert', 14, 2.2), text);
@@ -142,19 +249,19 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         const colors = h('div.form-grid', {},
           h('span.field-label', { id: 'lbl-theme' }, 'Theme'),
           segmented({
-            labelledBy: 'lbl-theme', value: draft.theme,
+            labelledBy: 'lbl-theme', focusKey: 'theme', value: draft.theme,
             options: [{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'system', label: 'System' }],
             onChange: (value) => change(() => { draft.theme = value; })
           }),
           h('span.field-label', { id: 'lbl-acc' }, 'Accent'),
           colorChoice({
-            label: 'Accent', value: draft.accent,
+            label: 'Accent', focusKey: 'accent', value: draft.accent,
             options: Object.entries(ACCENTS).map(([key, accent]) => ({ value: key, label: accent.label, fill: accent.preview, fg: '#f3f2f2' })),
             onChange: (value) => change(() => { draft.accent = value; })
           }),
           h('span.field-label', { id: 'lbl-bg' }, 'Background'),
           segmented({
-            labelledBy: 'lbl-bg', value: bg.type,
+            labelledBy: 'lbl-bg', focusKey: 'bg-type', value: bg.type,
             options: [
               { value: 'solid', content: [h('span.bg-preview', { 'aria-hidden': 'true', style: { background: shown.solid || 'var(--bg)' } }), 'Solid'] },
               { value: 'gradient', content: [h('span.bg-preview', { 'aria-hidden': 'true', style: { background: `linear-gradient(165deg, ${shown.from}, ${shown.to})` } }), 'Gradient'] },
@@ -236,7 +343,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           h('span.field-label.sub', {}, name),
           h('div.inline', {},
             ...keys.map((key) => colorChoice({
-              label: `${name}${part[key]}`, value: colors[key],
+              label: `${name}${part[key]}`, focusKey: `bg-${theme}-${key}`, value: colors[key],
               options: PRESETS[theme].map((hex) => ({ value: hex, label: hex, fill: hex })),
               onChange: (value) => change(() => { colors[key] = value; })
             })),
@@ -259,7 +366,11 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           return h('li', { dataset: { sortRow: '', engineId: engine.id } },
             sortHandle({ item: engine, index: i, count: list.length, label: engine.name, onMove: (from, to) => change(() => { group.list = moveItem(list, from, to); }) }),
             h('span.grow', {},
-              inlineText({ value: engine.name, label: `Name of ${engine.name}: click to rename`, className: 'title', onCommit: edited((value) => { engine.name = value; }) }),
+              inlineText({
+                value: engine.name, maxlength: NAME_MAX.engine, label: `Name of ${engine.name}: click to rename`, className: 'title', onCommit: edited((value) => { engine.name = value; }),
+                // A new engine has no address yet: Enter in its name moves on to it.
+                onEnter: () => { if (!isValidEngineUrl(engine.url)) startEdit(`[data-engine-id="${CSS.escape(engine.id)}"] .sub .inline-text`); }
+              }),
               h('span.sub', {},
                 inlineText({ value: engine.url, type: 'url', check: checkEngineUrl, label: `Address of ${engine.name}: click to change`, onCommit: edited((value) => { engine.url = value; }) })),
               warning),
@@ -268,10 +379,13 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
               'aria-label': isDefault ? `${engine.name} is the default` : `Make ${engine.name} the default`,
               onclick: () => change(() => { group.default = engine.id; })
             }, isDefault ? 'Default' : 'Make default'),
-            removeButton(`Remove ${engine.name}`, () => change(() => {
-              group.list = list.filter((e) => e.id !== engine.id);
-              if (group.default === engine.id) group.default = group.list[0].id;
-            }), { disabled: list.length === 1 }));
+            removeButton(`Remove ${engine.name}`, `engine:${i}`, () => {
+              change(() => {
+                group.list = list.filter((e) => e.id !== engine.id);
+                if (isDefault) group.default = group.list[0].id;
+              });
+              removed(engine.name, () => { group.list = insertAt(group.list, i, engine); if (isDefault) group.default = engine.id; });
+            }, { disabled: list.length === 1 }));
         });
         return [
           groupHead('Engines', addButton('Add engine', () => {
@@ -280,7 +394,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
             startEdit(`[data-engine-id="${CSS.escape(fresh.id)}"] .title .inline-text`);
           })),
           segmented({
-            label: 'Search box', value: box,
+            label: 'Search box', focusKey: 'box', value: box,
             options: Object.entries(SEARCH_BOXES).map(([key, meta]) => ({ value: key, label: meta.kicker })),
             onChange: (value) => change(() => { ui.engineBox = value; })
           }),
@@ -297,7 +411,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           groupHead('History'),
           h('div.between', {},
             h('span.note', {}, 'Past searches are used for suggestions and kept on this device, for all profiles.'),
-            h('button.btn.outline.small', { type: 'button', onclick: () => { clearHistory(); toast('Search history cleared'); } }, 'Clear history'))
+            h('button.btn.outline.small', { type: 'button', onclick: () => { const putBack = clearHistory(); toast('Search history cleared', { label: 'Undo', run: putBack }); } }, 'Clear history'))
         ];
       };
 
@@ -307,26 +421,25 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         const add = h('input.input.compact', { id: 'add-tz', type: 'text', placeholder: 'Add a city or time zone, e.g. Paris, PDT or CET', list: 'tz-list', style: { flex: 1, minWidth: 0, height: '44px' } });
         const addMsg = h('span.msg.bad', { 'aria-live': 'polite' });
         const addClock = () => {
-          const query = add.value.trim();
-          if (!query) return;
-          const needle = query.toLowerCase().replace(/\s+/g, '_');
-          const tz = zoneFromAbbreviation(query) || (isValidTimeZone(query) && query.includes('/') ? query
-            : zones.find((z) => z.toLowerCase() === needle) || zones.find((z) => z.toLowerCase().split('/').pop() === needle));
-          if (!tz) { addMsg.textContent = `No time zone found for “${query}”. Try an abbreviation like PDT, a capital city, or a zone like Asia/Taipei.`; return; }
-          const listed = draft.clocks.world.find((c) => c.tz === tz);
-          if (listed) { addMsg.textContent = `${clockLabel(listed, new Date())} (${tz}) is already listed.`; return; }
-          // No label: the clock shows its live abbreviation (or city), which the user can rename in the list.
-          change(() => { draft.clocks.world.push({ city: '', tz }); });
+          if (!add.value.trim()) return;
+          const found = findZone(add.value, zones);
+          if (!found) { addMsg.textContent = `No city or time zone found for “${add.value.trim()}”. Try a larger city nearby, an abbreviation like PDT, or a zone like Asia/Taipei.`; return; }
+          // Two cities in one zone (Boston, New York) can both be listed.
+          const listed = draft.clocks.world.find((c) => c.tz === found.tz && c.city.toLowerCase() === found.city.toLowerCase());
+          if (listed) { addMsg.textContent = `${clockLabel(listed, new Date())} (${found.tz}) is already listed.`; return; }
+          // Without a label the clock shows its live abbreviation (or city); the user can rename it in the list.
+          change(() => { draft.clocks.world.push(found); });
           panel.querySelector('#add-tz')?.focus();
         };
-        add.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addClock(); } });
+        add.addEventListener('input', () => { addMsg.textContent = ''; });
+        add.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addClock(); } });
         const world = draft.clocks.world;
         return [
           groupHead('Main clock'),
           h('div.form-grid', {},
             h('span.field-label', { id: 'hour-format' }, 'Time format'),
             segmented({
-              labelledBy: 'hour-format', value: draft.clocks.hour12 ? '12' : '24',
+              labelledBy: 'hour-format', focusKey: 'hour-format', value: draft.clocks.hour12 ? '12' : '24',
               options: [{ value: '24', label: '24-hour' }, { value: '12', label: '12-hour' }],
               onChange: (value) => change(() => { draft.clocks.hour12 = value === '12'; })
             }),
@@ -346,15 +459,19 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
               h('span.grow', {},
                 // An emptied name goes back to the zone's own name.
                 inlineText({
-                  value: clock.city, display: (value) => value || zoneName(), check: (value) => ({ ok: true, value: value.trim() }), className: 'title',
+                  value: clock.city, maxlength: NAME_MAX.clock, display: (value) => value || zoneName(), check: (value) => ({ ok: true, value: value.trim() }), className: 'title',
                   label: `Name of the ${clock.tz} clock: click to rename`, onCommit: editText((value) => { clock.city = value; })
                 }),
                 h('span.sub', {}, clock.tz)),
-              removeButton(`Remove ${shown}`, () => change(() => { draft.clocks.world = world.filter((c) => c !== clock); })));
+              removeButton(`Remove ${shown}`, `clock:${i}`, () => {
+                change(() => { draft.clocks.world = world.filter((c) => c !== clock); });
+                removed(shown, () => { draft.clocks.world = insertAt(draft.clocks.world, i, clock); });
+              }));
           })) : h('p.note', {}, 'No world clocks. Only the local clock is shown.'),
           world.length ? h('span.note', {}, 'Click a name to rename it; clear it to show the zone’s own name.') : null,
           h('datalist', { id: 'tz-list' },
             ...ZONE_ABBREVIATION_LIST.map(([name, tz]) => h('option', { value: name, label: tz })),
+            ...CITIES.map(([name, tz]) => h('option', { value: name, label: tz })),
             ...zones.map((z) => h('option', { value: z })))
         ];
       };
@@ -365,7 +482,8 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         const kinds = segmented({
           label: 'Kind of link', value: ui.links,
           options: [{ value: 'shortcuts', label: `Shortcuts (${draft.shortcuts.length})` }, { value: 'launchers', label: `Launchers (${draft.launchers.length})` }],
-          onChange: (value) => { ui.links = value; renderPanel(); panel.scrollTop = 0; panel.querySelector('.seg[aria-pressed="true"]')?.focus(); }
+          focusKey: 'links',
+          onChange: (value) => { ui.links = value; renderPanel(); panel.scrollTop = 0; }
         });
         const { actions, body } = launchers ? launcherList() : shortcutList();
         return [h('div.between', {}, kinds, h('div.inline', {}, ...actions)), ...body];
@@ -387,7 +505,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           sortHandle({ item, index: i, count: list.length, label: item.name, onMove: (from, to) => change(() => { draft.shortcuts = moveItem(list, from, to); }) }),
           // Clicking the icon opens the icon picker; the change waits for Save like the rest of the draft.
           iconButton({
-            mark: badge(item),
+            mark: keepIcon(item.id, { name: item.name, url: item.url, icon: item.icon }, () => badge(item)),
             label: `Change icon of ${item.name}`,
             onclick: () => openIconPicker({
               icon: item.icon, name: item.name, url: item.url,
@@ -395,14 +513,15 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
             })
           }, { dataset: { iconId: item.id } }),
           h('span.grow', {},
-            inlineText({ value: item.name, label: `Name of ${item.name}: click to rename`, className: 'title', onCommit: editText((value) => { item.name = value; }) }),
+            inlineText({ value: item.name, maxlength: NAME_MAX.shortcut, label: `Name of ${item.name}: click to rename`, className: 'title', onCommit: editText((value) => { item.name = value; }) }),
             h('span.sub', {}, `${item.category || 'No category'} · `,
               inlineText({ value: item.url, type: 'url', display: hostOf, check: checkUrl, label: `Address of ${item.name}: click to change`, onCommit: editText((value) => { item.url = value; }) }),
               item.shared ? ' · All profiles' : '')),
           h('button.btn.small.quiet-outline', { type: 'button', 'aria-label': `Edit ${item.name} shortcut`, dataset: { editId: item.id }, onclick: () => edit(item.id) }, 'Edit'),
-          removeButton(`Remove ${item.name} shortcut`, () => {
+          removeButton(`Remove ${item.name} shortcut`, `shortcut:${i}`, () => {
             if (item.shared && !window.confirm(`${item.name} shows on all profiles. Remove it from every profile?`)) return;
             change(() => { draft.shortcuts = draft.shortcuts.filter((s) => s.id !== item.id); });
+            removed(item.name, () => { draft.shortcuts = insertAt(draft.shortcuts, i, item); });
           })));
         return {
           actions: [addButton('Add shortcut', () => edit(null), true)],
@@ -425,7 +544,9 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           },
             sortHandle({ item: group, index: i, count: groups.length, label: group.name, onMove: (from, to) => change(() => { draft.launchers = moveItem(groups, from, to); }) }),
             iconButton({
-              mark: h('span.badge.launcher-face', { 'aria-hidden': 'true', style: { width: '40px', height: '40px', fontSize: '13px', ...launcherFaceStyle(group.icon) } }, launcherMark(group)),
+              mark: keepIcon(group.id, { name: group.name, url: group.links[0]?.url, icon: group.icon }, () => h('span.badge.launcher-face', {
+                'aria-hidden': 'true', style: { width: '40px', height: '40px', fontSize: '13px', ...launcherFaceStyle(group.icon) }
+              }, launcherMark(group))),
               label: `Change icon of ${group.name}`,
               onclick: () => openIconPicker({
                 icon: group.icon, name: group.name, url: group.links[0]?.url || '',
@@ -433,16 +554,17 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
               })
             }, { dataset: { iconId: group.id } }),
             h('span.grow', {},
-              inlineText({ value: group.name, label: `Name of ${group.name}: click to rename`, className: 'title', onCommit: editText((value) => { group.name = value; }) }),
+              inlineText({ value: group.name, maxlength: NAME_MAX.launcher, label: `Name of ${group.name}: click to rename`, className: 'title', onCommit: editText((value) => { group.name = value; }) }),
               h('span.sub', {}, `${group.links.length} link${group.links.length === 1 ? '' : 's'}${group.shared ? ' · All profiles' : ''}`)),
             h('button.icon-btn.fold', {
               type: 'button', 'aria-expanded': String(expanded), 'aria-label': `${expanded ? 'Hide' : 'Show'} the links of ${group.name}`,
               title: expanded ? 'Hide links' : 'Show links', dataset: { focusKey: `links-${group.id}` },
               onclick: toggleLinks
             }, icon('chevronDown', 16, 2.2)),
-            removeButton(`Remove ${group.name} launcher`, () => {
+            removeButton(`Remove ${group.name} launcher`, `launcher:${i}`, () => {
               if (group.shared && !window.confirm(`${group.name} shows on all profiles. Remove it from every profile?`)) return;
               change(() => { draft.launchers = draft.launchers.filter((g) => g.id !== group.id); if (expanded) ui.expanded = null; });
+              removed(group.name, () => { draft.launchers = insertAt(draft.launchers, i, group); if (expanded) ui.expanded = group.id; });
             }),
             expanded ? launcherLinks(group) : null);
         });
@@ -464,7 +586,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
       const launcherLinks = (group) => {
         const links = group.links.map((link, i) => {
           const mark = h('span.link-mark');
-          const showMark = () => { const check = normalizeHttpUrl(link.url); mark.replaceChildren(badge({ name: link.name, url: check.ok ? check.url : '' })); };
+          const showMark = () => { const check = normalizeHttpUrl(link.url); const look = { name: link.name, url: check.ok ? check.url : '' }; mark.replaceChildren(keepIcon(link, look, () => badge(look))); };
           // The footer names what blocks Save; here the address field is marked once it holds something that isn't one.
           const edited = () => { url.setAttribute('aria-invalid', String(Boolean(link.url.trim()) && !normalizeHttpUrl(link.url).ok)); touch(); };
           // While the name is empty it is filled in from the address, as in the shortcut editor; typing a name stops that.
@@ -483,10 +605,10 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
             }, 500);
           };
           const name = h('input.input.tight.link-name', {
-            type: 'text', value: link.name, placeholder: 'Name', 'aria-label': `Name of link ${i + 1}`, spellcheck: 'false', autocomplete: 'off',
+            type: 'text', value: link.name, maxlength: NAME_MAX.link, placeholder: 'Name', 'aria-label': `Name of link ${i + 1}`, spellcheck: 'false', autocomplete: 'off',
             oninput: () => { link.name = name.value; unnamed = !name.value.trim(); edited(); },
             onchange: showMark,
-            onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); url.focus(); } }
+            onkeydown: (event) => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); url.focus(); } }
           });
           const url = h('input.input.tight.link-url', {
             type: 'text', inputmode: 'url', value: link.url, placeholder: 'example.com', 'aria-label': `Address of ${link.name || `link ${i + 1}`}`, spellcheck: 'false', autocomplete: 'off',
@@ -499,7 +621,14 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
           return h('div.link-row', { dataset: { sortRow: '', linkIndex: i } },
             sortHandle({ item: link, index: i, count: group.links.length, label: link.name || 'link', onMove: (from, to) => change(() => { group.links = moveItem(group.links, from, to); }) }),
             mark, name, url,
-            h('button.icon-btn.small', { type: 'button', 'aria-label': `Remove ${link.name || `link ${i + 1}`}`, title: 'Remove', onclick: () => change(() => { group.links = group.links.filter((l) => l !== link); }) }, icon('close', 14, 2.2)));
+            h('button.icon-btn.small', {
+              type: 'button', 'aria-label': `Remove ${link.name || `link ${i + 1}`}`, title: 'Remove', dataset: { focusKey: `remove-link:${i}` },
+              onclick: () => {
+                change(() => { group.links = group.links.filter((l) => l !== link); });
+                // An empty new row has nothing to bring back.
+                if (link.name || link.url) removed(link.name || 'the link', () => { group.links = insertAt(group.links, i, link); });
+              }
+            }, icon('close', 14, 2.2)));
         });
         return h('div.launcher-editor', {},
           ...(links.length ? links : [h('p.note', { style: { margin: 0 } }, 'No links yet.')]),
@@ -519,14 +648,17 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
 
       // ---------- Profiles, then backups ----------
       // Profile actions apply at once. Switching or adding one loads its settings into this dialog.
-      const loadProfile = async (action) => {
-        if (dirty() && !window.confirm('Discard unsaved settings changes?')) return;
-        await action();
-        ui.saved = clone(store.settings);
-        draft = clone(store.settings);
+      const loadProfile = async (action, { rename = false } = {}) => {
+        if (!canClose()) return;
+        // A profile that couldn't be stored changes nothing (the page says so), so the draft stays.
+        if (await action() === null) return;
+        resetDraft();
         showProfile();
         renderPanel();
+        if (rename) renameActive();
       };
+      // A new profile starts with its name being edited, like a new launcher or engine.
+      const renameActive = () => startEdit(`[data-profile-id="${CSS.escape(store.profiles.active)}"] .title .inline-text`);
 
       const profilesSection = () => {
         const { list, active } = store.profiles;
@@ -545,7 +677,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
             })
           });
           pickIcon.dataset.profileIcon = profile.id;
-          return h('li', {},
+          return h('li', { dataset: { profileId: profile.id } },
             pickIcon,
             h('span.grow', {},
               inlineText({
@@ -577,21 +709,21 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         const fileName = backupFileName({ profileName: all ? null : activeProfile().name, extension: meta.ext });
         return [
           groupHead('Profiles',
-            h('button.btn.small.outline', { type: 'button', onclick: () => loadProfile(() => createProfile({ copy: true })) }, 'Duplicate current'),
-            addButton('New profile', () => loadProfile(() => createProfile()), true)),
+            h('button.btn.small.outline', { type: 'button', onclick: () => loadProfile(() => createProfile({ copy: true }), { rename: true }) }, 'Duplicate current'),
+            addButton('New profile', () => loadProfile(() => createProfile(), { rename: true }), true)),
           h('span.note', {}, 'Each profile keeps its own settings; the other sections edit the one in use. Switching, renaming and deleting apply right away.'),
           h('ul.list', {}, ...items),
           groupHead('Backup'),
           h('div.form-grid', {},
             h('span.field-label', { id: 'lbl-scope' }, 'Export'),
             segmented({
-              labelledBy: 'lbl-scope', value: all ? 'all' : 'current',
+              labelledBy: 'lbl-scope', focusKey: 'scope', value: all ? 'all' : 'current',
               options: [{ value: 'current', label: `This profile (${activeProfile().name})` }, { value: 'all', label: `All profiles (${list.length})` }],
               onChange: (value) => change(() => { ui.scope = value; })
             }),
             h('span.field-label', { id: 'lbl-fmt' }, 'Format'),
             segmented({
-              labelledBy: 'lbl-fmt', value: ui.format,
+              labelledBy: 'lbl-fmt', focusKey: 'format', value: ui.format,
               options: Object.entries(FORMATS).map(([key, f]) => ({ value: key, label: f.label })),
               onChange: (value) => change(() => { ui.format = value; })
             }),
@@ -615,7 +747,7 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
               h('button.btn.outline', {
                 type: 'button',
                 onclick: () => {
-                  if (dirty() && !window.confirm('Discard unsaved settings changes and import a file?')) return;
+                  if (dirty() && !window.confirm('Importing a file discards your unsaved settings changes. Choose a file?')) return;
                   pickImportFile();
                 }
               }, 'Import file…'),
@@ -623,35 +755,27 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         ];
       };
 
-      discard.addEventListener('click', () => { draft = clone(ui.saved); renderPanel(); });
-      save.addEventListener('click', () => {
-        if (problems()) return;
-        // Launcher links typed without a scheme are stored as full https URLs.
-        draft.launchers.forEach((g) => { g.links = g.links.map((l) => ({ name: l.name.trim(), url: normalizeHttpUrl(l.url).url })); g.name = g.name.trim(); });
-        // Changes to items shown on all profiles reach every profile, so ask first (removals asked when clicked).
-        const sharedNames = changedSharedItems(ui.saved, draft);
-        if (sharedNames.length && !window.confirm(sharedEditPrompt(sharedNames))) return;
-        update(draft);
-        ui.saved = clone(store.settings);
-        draft = clone(store.settings);
+      // Save and Discard turn themselves off, so focus moves to the section.
+      const settle = () => {
+        resetDraft();
         renderPanel();
+        panel.focus({ preventScroll: true });
+      };
+      discard.addEventListener('click', settle);
+      save.addEventListener('click', async () => {
+        if (problems().length) return;
+        // Launcher links typed without a scheme are stored as full https URLs.
+        draft.launchers.forEach((g) => { g.links = g.links.map((l) => ({ name: l.name.trim(), url: normalizeHttpUrl(l.url).url })); });
+        // Another tab may have saved since the draft was made: only what was changed here goes over it.
+        const next = normalizeSettings(mergeEdits(ui.saved, draft, store.settings), { mergeDuplicates: false }).settings;
+        // Changes to items shown on all profiles reach every profile, so ask first (removals asked when clicked).
+        const sharedNames = changedSharedItems(store.settings, next);
+        if (sharedNames.length && !window.confirm(sharedEditPrompt(sharedNames))) return;
+        // A failed save is reported by the page; the draft stays unsaved.
+        if (!await update(next)) return;
+        settle();
         toast('Settings saved');
       });
-
-      // Escape and the scrim go through the unsaved-changes check.
-      dialog.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.preventDefault();
-          event.stopPropagation();
-          requestClose();
-        }
-      });
-      const scrim = dialog.parentElement;
-      scrim.addEventListener('mousedown', (event) => {
-        if (event.target !== scrim) return;
-        event.stopImmediatePropagation();
-        requestClose();
-      }, true);
 
       dialog.append(
         h('div.dialog-head', {},
@@ -661,10 +785,10 @@ export function openSettings({ tab = 'Appearance', launcherId = null, addLaunche
         h('div.dialog-foot', {}, status, discard, save)
       );
       showProfile();
-      renderTabs();
-      renderPanel();
+      openTab(ui.tab);
       // Opened for one launcher: a new one starts with its name being edited, an existing one with its links open.
       if (addLauncher) startEdit('.list li.expanded .title .inline-text');
+      else if (startRename) renameActive();
       else if (ui.expanded) panel.querySelector('.list li.expanded [aria-expanded]')?.focus();
     }
   });

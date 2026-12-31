@@ -1,6 +1,6 @@
 // Full shortcut editor dialog (add or edit): name, URL, category, whether it shows on all profiles. The icon is
 // changed by clicking it in the preview, which opens the icon picker.
-import { categoriesOf, changedSharedItems, createId, hostOf, nameFromUrl, normalizeHttpUrl, pageNameFromHtml, sharedEditPrompt, siteIcon } from './core.js';
+import { NAME_MAX, categoriesOf, changedSharedItems, createId, hostOf, nameFromUrl, normalizeHttpUrl, pageNameFromHtml, sharedEditPrompt, siteIcon } from './core.js';
 import { h, icon, showModal } from './dom.js';
 import { openIconPicker } from './icon-picker.js';
 import { store, update } from './state.js';
@@ -24,8 +24,6 @@ async function fetchSiteName(url, signal) {
   }
 }
 
-// By default edits are saved at once. Settings passes its draft list and a commit that edits it
-// instead; the editor then opens over Settings and the change waits for its Save.
 // A name to suggest for a web address: the website's own name when the page may read it (the optional permission),
 // else a guess from the host. Used where there is no room for the permission button (launcher links in Settings).
 export async function suggestSiteName(url) {
@@ -36,7 +34,8 @@ export async function suggestSiteName(url) {
   return found || nameFromUrl(url);
 }
 
-// newGroup opens the editor with the new-category field ready, for "Add group" (a group exists once it holds a shortcut).
+// By default edits are saved at once. Settings passes its draft list and a commit that edits it instead; the editor then
+// opens over Settings and the change waits for its Save. newGroup opens the editor with the new-category field ready, for "Add group" (a group exists once it holds a shortcut).
 export function openShortcutEditor(id, { category = '', shortcuts, commit, newGroup = false } = {}) {
   const inSettings = Boolean(commit);
   const list = shortcuts || store.settings.shortcuts;
@@ -66,7 +65,7 @@ export function openShortcutEditor(id, { category = '', shortcuts, commit, newGr
       } }, 'Read names from websites');
       if (canAsk) hasSiteAccess().then((has) => { grant.hidden = has; });
       const name = h('input.input', {
-        id: 'sc-name', type: 'text', value: draft.name, autofocus: true, 'aria-describedby': 'sc-name-note',
+        id: 'sc-name', type: 'text', value: draft.name, maxlength: NAME_MAX.shortcut, autofocus: true, 'aria-describedby': 'sc-name-note',
         oninput: () => { nameTyped = Boolean(name.value.trim()); nameNote.textContent = ''; draft.name = name.value; refresh(); }
       });
       const fillName = (value, note) => {
@@ -102,7 +101,7 @@ export function openShortcutEditor(id, { category = '', shortcuts, commit, newGr
 
       // Category, with a free-text field for a new one
       const newCategory = h('input.input.compact', {
-        type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', hidden: !newGroup,
+        type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', maxlength: NAME_MAX.category, hidden: !newGroup,
         oninput: () => { draft.category = newCategory.value.trim(); refresh(); }
       });
       // A category is optional; uncategorized shortcuts show under All only.
@@ -217,7 +216,7 @@ export function openShortcutEditor(id, { category = '', shortcuts, commit, newGr
             type: 'button',
             onclick: () => {
               if (existing.shared && !window.confirm(`Delete ${existing.name} from every profile?`)) return;
-              apply((items) => { items.splice(items.findIndex((s) => s.id === existing.id), 1); });
+              apply((items) => { const index = items.findIndex((s) => s.id === existing.id); if (index >= 0) items.splice(index, 1); });
               close();
               if (!inSettings) toast(`Deleted ${existing.name}`);
             }

@@ -1,4 +1,5 @@
 // Pure logic shared by the new tab page and the Node tests: no DOM, no chrome.* calls.
+import { CITIES } from './cities.js';
 
 export const SCHEMA_VERSION = 9;
 export const HISTORY_LIMIT = 30;
@@ -30,6 +31,8 @@ const LEGACY_LAUNCHER_MODES = ['label', 'site', 'url', 'upload'];
 // Every icon (shortcut, launcher, profile) is one of these kinds; see normalizeIcon.
 export const ICON_KINDS = ['site', 'image', 'upload', 'emoji', 'color'];
 export const ICON_TEXT_MAX = 3;
+// The longest names that are stored. Fields use them as maxlength, so nothing typed is cut later.
+export const NAME_MAX = Object.freeze({ shortcut: 60, category: 30, launcher: 40, link: 60, engine: 40, clock: 40 });
 // Uploaded icon images are scaled down to this many pixels on the longer side.
 export const ICON_IMAGE_SIZE = 128;
 
@@ -89,6 +92,46 @@ export function createId(prefix = 'id') {
 
 export function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+// Same data, whatever the order of the keys. Used instead of comparing JSON text, which is slow with an embedded image.
+export function isEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && isEqual(a[key], b[key]));
+}
+
+// Three-way merge for saving a draft over settings that changed meanwhile (another tab saved). base is what the draft
+// started from. What `mine` changed wins; everything else follows `theirs`. Lists of items with an id merge item by
+// item, so an item added, changed or removed on one side survives a different change on the other.
+export function mergeEdits(base, mine, theirs) {
+  if (isEqual(mine, base)) return clone(theirs);
+  if (isEqual(theirs, base)) return clone(mine);
+  const all = [base, mine, theirs];
+  if (all.every((v) => Array.isArray(v) && v.every((item) => item && typeof item === 'object' && item.id))) return mergeLists(base, mine, theirs);
+  if (!all.every((v) => v && typeof v === 'object' && !Array.isArray(v))) return clone(mine);
+  const out = {};
+  for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const from = isEqual(mine[key], base[key]) ? theirs : mine;
+    if (from[key] === undefined) continue;
+    out[key] = from === mine && theirs[key] !== undefined && base[key] !== undefined ? mergeEdits(base[key], mine[key], theirs[key]) : clone(from[key]);
+  }
+  return out;
+}
+
+function mergeLists(base, mine, theirs) {
+  const [was, my, their] = [base, mine, theirs].map((list) => new Map(list.map((item) => [item.id, item])));
+  const pickItem = (id) => {
+    const [b, m, t] = [was.get(id), my.get(id), their.get(id)];
+    if (!m) return b ? null : t;
+    if (!b || !isEqual(m, b)) return m;
+    return t || null;
+  };
+  // The order is mine if I moved something, else theirs; items only the other side has follow.
+  const order = (list, other) => list.filter((item) => other.has(item.id)).map((item) => item.id);
+  const lists = isEqual(order(mine, was), order(base, my)) ? [theirs, mine] : [mine, theirs];
+  return [...new Set(lists.flat().map((item) => item.id))].map(pickItem).filter(Boolean).map(clone);
 }
 
 export function defaultSettings() {
@@ -409,6 +452,33 @@ export function zoneFromAbbreviation(query) {
   return ZONE_ALIASES[key] || ZONE_ABBREVIATION_LIST.find(([name]) => name === key)?.[1] || '';
 }
 
+// The zone for what someone types to add a clock: an abbreviation (PDT), a zone name (Asia/Taipei), a zone's own city
+// (Paris) or a city from cities.js in English or Chinese (Boston, 台北). zones is the browser's list of zone names.
+// Returns { tz, city } or null; city is the clock's label, set only when the zone's own name wouldn't say it.
+export function findZone(query, zones = []) {
+  const typed = String(query ?? '').trim();
+  if (!typed) return null;
+  const abbreviated = zoneFromAbbreviation(typed);
+  if (abbreviated) return { tz: abbreviated, city: '' };
+  const needle = typed.toLowerCase().replace(/\s+/g, '_');
+  const zone = zones.find((z) => z.toLowerCase() === needle) || zones.find((z) => z.toLowerCase().split('/').pop() === needle);
+  if (zone) return { tz: zone, city: '' };
+  if (typed.includes('/') && isValidTimeZone(typed)) return { tz: typed, city: '' };
+  for (const [name, tz, others = []] of CITIES) {
+    const hit = [name, ...others].find((n) => n.toLowerCase() === typed.toLowerCase());
+    // A Chinese name stays as typed; other spellings (SF) take the city's name.
+    if (hit && isValidTimeZone(tz)) return { tz, city: /[^\x00-\u024f]/.test(hit) ? hit : name };
+  }
+  return null;
+}
+
+// Whether a clock's label is a known city other than the one its zone is named after.
+function isOtherCity({ city, tz }) {
+  const label = city.toLowerCase();
+  const row = CITIES.find(([name, zone, others = []]) => zone === tz && [name, ...others].some((n) => n.toLowerCase() === label));
+  return Boolean(row) && row[0] !== cityFromTimeZone(tz);
+}
+
 function utcOffsetMinutes(date, tz) {
   return Math.round((wallClock(date, tz) - wallClock(date, 'UTC')) / 6e4);
 }
@@ -453,6 +523,19 @@ export function moveItem(list, from, to) {
   const [item] = next.splice(from, 1);
   next.splice(to, 0, item);
   return next;
+}
+
+// Where a popup goes next to its button, all in window pixels: below it, else above it, else as low as fits, and moved
+// left when it would pass the right edge. anchor and bounds are rectangles; bounds is the room it must stay in.
+export function placePopup({ anchor, width, height, bounds, gap = 6, margin = 8 }) {
+  const maxHeight = Math.max(0, bounds.bottom - bounds.top - 2 * margin);
+  const tall = Math.min(height, maxHeight);
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - tall;
+  const lowest = bounds.bottom - margin - tall;
+  const top = below <= lowest ? below : above >= bounds.top + margin ? above : lowest;
+  const left = Math.max(bounds.left + margin, Math.min(anchor.left, bounds.right - margin - width));
+  return { left, top, maxHeight };
 }
 
 export function categoriesOf(shortcuts) {
@@ -665,8 +748,10 @@ function legacyLauncherIcon(group, color, report, label) {
   return normalizeIcon({ kind, color, text: letters, url: group.iconUrl, data: group.image }, { color, report, label });
 }
 
-// Returns { settings, report } where report lists what was repaired or dropped.
-export function normalizeSettings(input, { fallback = defaultSettings() } = {}) {
+// Returns { settings, report } where report lists what was repaired or dropped. An imported file's shortcuts with the
+// same name and address become one (and the report says so); saved settings are loaded with mergeDuplicates false, so
+// what the user saved comes back whole.
+export function normalizeSettings(input, { fallback = defaultSettings(), mergeDuplicates = true } = {}) {
   const report = { fixed: [], skipped: [] };
   const src = input && typeof input === 'object' ? input : {};
   const out = clone(fallback);
@@ -726,7 +811,7 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
       const list = [];
       const seen = new Set();
       group.list.forEach((engine, index) => {
-        const name = text(engine?.name, 40);
+        const name = text(engine?.name, NAME_MAX.engine);
         let url = String(engine?.url ?? '').trim();
         // Before version 6 the Master Journal List engine used ?search=, which the site ignores; it reads ?issn=.
         if (version >= 1 && version < 6 && url === OLD_MJL_URL) url = DEFAULT_ENGINES.acad.list.find((e) => e.id === 'mjl').url;
@@ -762,7 +847,7 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
       src.clocks.world.forEach((clock) => {
         const tz = text(clock?.tz, 64);
         if (!isValidTimeZone(tz) || !tz) return report.skipped.push({ item: `Clock “${text(clock?.city || tz, 40)}”`, reason: 'unknown time zone' });
-        out.clocks.world.push({ city: text(clock.city, 40), tz });
+        out.clocks.world.push({ city: text(clock.city, NAME_MAX.clock), tz });
       });
     }
   }
@@ -782,7 +867,7 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
     out.shortcuts = [];
     const seenUrls = new Map();
     src.shortcuts.forEach((item, index) => {
-      const name = text(item?.name, 60);
+      const name = text(item?.name, NAME_MAX.shortcut);
       const label = name ? `Shortcut “${name}”` : `Shortcut #${index + 1}`;
       if (!name) return report.skipped.push({ item: label, reason: 'missing a name' });
       const rawUrl = String(item.url ?? '').trim();
@@ -790,7 +875,7 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
       if (!url.ok) return report.skipped.push({ item: label, reason: SCHEME.test(rawUrl) && !/^https?:/i.test(rawUrl) ? `${rawUrl.split(':')[0].toLowerCase()}: links are not allowed` : url.msg.replace(/\.$/, '').toLowerCase() });
       if (!/^https?:\/\//i.test(rawUrl)) report.fixed.push({ item: `“${rawUrl}” had no scheme`, result: url.url });
       const key = `${name.toLowerCase()}|${url.url}`;
-      if (seenUrls.has(key)) {
+      if (mergeDuplicates && seenUrls.has(key)) {
         report.fixed.push({ item: `“${name}” listed twice`, result: 'merged into one' });
         return;
       }
@@ -804,7 +889,7 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
         id: text(item.id, 60) || createId('sc'),
         name,
         url: url.url,
-        category: text(item.category, 30),
+        category: text(item.category, NAME_MAX.category),
         icon,
         ...(item.shared === true ? { shared: true } : {})
       });
@@ -816,11 +901,11 @@ export function normalizeSettings(input, { fallback = defaultSettings() } = {}) 
   if (Array.isArray(src.launchers)) {
     out.launchers = [];
     src.launchers.forEach((group, index) => {
-      const name = text(group?.name, 40);
+      const name = text(group?.name, NAME_MAX.launcher);
       if (!name) return report.skipped.push({ item: `Launcher #${index + 1}`, reason: 'missing a name' });
       const links = [];
       (Array.isArray(group.links) ? group.links : []).forEach((link, linkIndex) => {
-        const linkName = text(link?.name, 60);
+        const linkName = text(link?.name, NAME_MAX.link);
         const url = normalizeHttpUrl(link?.url);
         if (!linkName || !url.ok) {
           report.skipped.push({ item: `${name} link “${linkName || `#${linkIndex + 1}`}”`, reason: linkName ? url.msg.replace(/\.$/, '').toLowerCase() : 'missing a name' });
@@ -868,8 +953,10 @@ export function mergeSettings(current, incoming) {
     const fileUrls = new Set(file.links.map((link) => link.url));
     return { ...clone(file), id: l.id, ...keepShared(l), links: clone(file.links).concat(l.links.filter((link) => !fileUrls.has(link.url))) };
   }).concat(incoming.launchers.filter((l) => !launcherNames.has(nameKey(l))).map((l) => ({ ...l, id: createId('ln') })));
-  const zones = new Set(current.clocks.world.map((c) => c.tz));
-  merged.clocks.world = current.clocks.world.concat(incoming.clocks.world.filter((c) => !zones.has(c.tz)));
+  // A clock is new when its zone isn't listed yet, or its label is another city in that zone (Boston beside New York);
+  // any other label is taken as a different name for the clock already there.
+  const listed = (clock) => current.clocks.world.some((c) => c.tz === clock.tz && (!isOtherCity(clock) || c.city.toLowerCase() === clock.city.toLowerCase()));
+  merged.clocks.world = current.clocks.world.concat(incoming.clocks.world.filter((c) => !listed(c)));
   // Engines shown on all profiles stay as they are; a file never changes what is shared.
   for (const box of Object.keys(SEARCH_BOXES)) if (current.engines[box]?.shared === true) merged.engines[box] = clone(current.engines[box]);
   return merged;

@@ -1,5 +1,5 @@
 // Shortcut grid: category filter, paging, quick-edit popover, drag reordering, and edit mode with keyboard reordering.
-import { categoriesOf, changedSharedItems, moveItem, normalizeHttpUrl, sharedEditPrompt } from './core.js';
+import { NAME_MAX, categoriesOf, changedSharedItems, moveItem, normalizeHttpUrl, sharedEditPrompt } from './core.js';
 import { grip, h, icon } from './dom.js';
 import { store, update } from './state.js';
 import { openShortcutEditor } from './shortcut-editor.js';
@@ -73,7 +73,7 @@ function render() {
   grid.style.setProperty('--per-row', perRow);
   if (!visible.length) {
     grid.append(h('p.empty', {}, shortcuts.length ? 'No shortcuts in this category.'
-      : layout.showCategories ? 'No shortcuts yet. Use Add to create one.' : 'No shortcuts yet. Turn on the category row in Settings → Layout to add one.'));
+      : layout.showCategories ? 'No shortcuts yet. Use Add to create one.' : 'No shortcuts yet. Add one in Settings → Links.'));
   }
   visible.forEach((item) => grid.append(view.editing ? editTile(item, visible) : viewTile(item)));
 
@@ -198,7 +198,7 @@ function popover(item) {
   const preview = h('span', {});
   // The preview skips the network: a site logo shows as the letter on the chosen color.
   const refreshPreview = () => preview.replaceChildren(badge({ ...draft, icon: draft.icon.kind === 'site' ? { ...draft.icon, kind: 'color', letter: true } : draft.icon }));
-  const name = h('input.input.compact', { type: 'text', value: item.name, oninput: () => { draft.name = name.value; refreshPreview(); validate(); } });
+  const name = h('input.input.compact', { type: 'text', value: item.name, maxlength: NAME_MAX.shortcut, oninput: () => { draft.name = name.value; refreshPreview(); validate(); } });
   const url = h('input.input.compact', { type: 'url', value: item.url, oninput: () => { draft.url = url.value; validate(); } });
   const msg = h('span.msg.bad', { hidden: true, 'aria-live': 'polite' });
   const save = h('button.btn.primary.round.small', { type: 'button' }, 'Save');
@@ -218,7 +218,7 @@ function popover(item) {
   const categories = categoriesOf(store.settings.shortcuts);
   // "New category…" adds a group: it exists once this shortcut is saved into it.
   const newCategory = h('input.input.compact', {
-    type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', hidden: true,
+    type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', maxlength: NAME_MAX.category, hidden: true,
     oninput: () => { draft.category = newCategory.value.trim(); }
   });
   const category = dropdown({
@@ -314,7 +314,7 @@ function editTile(item, visible) {
     h('div.tile', {},
       h('button.tile-open', { type: 'button', 'aria-label': `Edit ${item.name}`, onclick: () => openShortcutEditor(item.id) }, badge(item)),
       inlineText({
-        value: item.name, label: `Name of ${item.name}: click to rename`, className: 'tile-name',
+        value: item.name, maxlength: NAME_MAX.shortcut, label: `Name of ${item.name}: click to rename`, className: 'tile-name',
         onCommit: (name) => {
           if (item.shared && !window.confirm(sharedEditPrompt([item.name]))) return false;
           update((settings) => { const target = settings.shortcuts.find((s) => s.id === item.id); if (target) target.name = name; });

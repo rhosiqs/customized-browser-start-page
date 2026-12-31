@@ -1,6 +1,6 @@
 // Bottom launcher dock: the profile switcher on the left; hover or focus previews a launcher group's links,
 // click pins it; plus theme and settings buttons.
-import { hostOf, profileIcon, sharedEditPrompt } from './core.js';
+import { NAME_MAX, hostOf, profileIcon, sharedEditPrompt } from './core.js';
 import { h, icon } from './dom.js';
 import { activeProfile, createProfile, store, switchProfile, update } from './state.js';
 import { openSettings } from './settings.js';
@@ -85,7 +85,7 @@ function profileSwitcher() {
       }),
       h('button.flyout-link.profile-item', {
         type: 'button',
-        onclick: () => { setProfilesOpen(false); createProfile(); openSettings({ tab: 'Profiles' }); }
+        onclick: async () => { setProfilesOpen(false); if (await createProfile()) openSettings({ tab: 'Profiles', renameProfile: true }); }
       },
       h('span.badge', { 'aria-hidden': 'true' }, icon('plus', 16, 2)),
       h('span.name', {}, 'New profile'))));
@@ -140,7 +140,7 @@ function launcher(group) {
       h('div.flyout-head', {},
         // The title is renamed where it stands; editing pins the flyout so it stays open while typing.
         inlineText({
-          value: group.name, label: `Name of ${group.name}: click to rename`, className: 'flyout-title',
+          value: group.name, maxlength: NAME_MAX.launcher, label: `Name of ${group.name}: click to rename`, className: 'flyout-title',
           onEdit: () => setOpen(group.id, true),
           onCommit: (name) => {
             if (group.shared && !window.confirm(sharedEditPrompt([group.name]))) return false;

@@ -86,13 +86,15 @@ export function grip() {
   return svg;
 }
 
-// Segmented control: options = [{ value, label }]; returns the group element.
-export function segmented({ label, labelledBy, options, value, onChange, className = '' }) {
+// Segmented control: options = [{ value, label }]; returns the group element. focusKey lets the settings panel put
+// focus back after it re-renders.
+export function segmented({ label, labelledBy, options, value, onChange, className = '', focusKey = '' }) {
   const group = h(`div.seg-group${className ? `.${className}` : ''}`, { role: 'group', 'aria-label': label, 'aria-labelledby': labelledBy });
   for (const option of options) {
     group.append(h('button.seg', {
       type: 'button',
       'aria-pressed': String(option.value === value),
+      dataset: focusKey ? { focusKey: `${focusKey}:${option.value}` } : {},
       onclick: () => onChange(option.value)
     }, option.content ?? option.label));
   }
@@ -104,8 +106,9 @@ export function segmented({ label, labelledBy, options, value, onChange, classNa
 // Open dialogs, bottom first. A nested dialog opens over the one below it; any other closes them all.
 const modals = [];
 
-// Opens a dialog inside the stage; the page behind it becomes inert until it closes.
-export function showModal({ labelledBy, className = '', build, onClose, nested = false }) {
+// Opens a dialog inside the stage; the page behind it becomes inert until it closes. canClose is asked before Escape or
+// a press outside closes it (unsaved changes); the close function given to build doesn't ask.
+export function showModal({ labelledBy, className = '', build, onClose, canClose = () => true, nested = false }) {
   if (!nested) closeAllModals();
   const stage = document.getElementById('stage');
   // Elements already inert belong to the dialog below, which restores them.
@@ -113,28 +116,31 @@ export function showModal({ labelledBy, className = '', build, onClose, nested =
   const previousFocus = document.activeElement;
   const dialog = h(`div.dialog${className ? `.${className}` : ''}`, { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': labelledBy });
   const scrim = h('div.scrim', {
-    onmousedown: (event) => { if (event.target === scrim) closeModal(state); }
+    onmousedown: (event) => { if (event.target === scrim && canClose()) closeModal(state); }
   }, dialog);
   background.forEach((el) => el.setAttribute('inert', ''));
   stage.append(scrim);
 
-  const state = { scrim, dialog, background, previousFocus, onClose };
+  const state = { scrim, dialog, background, previousFocus, onClose, canClose };
   modals.push(state);
   const close = () => closeModal(state);
   build(dialog, close);
 
-  scrim.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      // Let an open menu inside the dialog handle Escape first.
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      closeModal(state);
-    }
-  });
   const first = dialog.querySelector('[autofocus]') || dialog.querySelector('input, button, select, textarea, a[href]');
   // build() may already have put focus where it belongs (a new row's name being edited).
   if (!dialog.contains(document.activeElement)) first?.focus();
   return close;
+}
+
+// Escape closes the top dialog wherever focus is, also when the focused control has just gone. An open menu inside the
+// dialog handles it first.
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !modals.length) return;
+    event.preventDefault();
+    const top = modals[modals.length - 1];
+    if (top.canClose()) closeModal(top);
+  });
 }
 
 // Closes the given dialog (default: the top one) and any opened over it.
@@ -150,7 +156,7 @@ export function closeModal(target = modals[modals.length - 1]) {
   }
 }
 
-function closeAllModals() {
+export function closeAllModals() {
   if (modals.length) closeModal(modals[0]);
 }
 
