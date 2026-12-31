@@ -2,6 +2,11 @@
 
 Each version matches the `version` in `manifest.json` and a `vX.Y.Z` git tag.
 
+## v1.16.2 — 2026-12-31
+
+### Fixed
+- A launcher's flyout no longer scrolls sideways when a link has a long address. Each link shows its name with the address below it, one line each, so every row has the same height; text that doesn't fit ends in "…". The flyout is slightly wider, so most addresses fit whole, port included. A long profile name in the profile menu is shortened the same way.
+
 ## v1.16.1 — 2026-12-22
 
 ### Fixed
