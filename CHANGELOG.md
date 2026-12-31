@@ -2,6 +2,11 @@
 
 Each version matches the `version` in `manifest.json` and a `vX.Y.Z` git tag.
 
+## v1.17.1 — 2026-12-31
+
+### Fixed
+- Importing a file with an invalid block name in its layout (such as `__proto__`) no longer leaves the new tab page empty, without the dock or Settings. Such names are ignored, and a page already broken this way works again after the update.
+
 ## v1.17.0 — 2026-12-31
 
 ### Added
