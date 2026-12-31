@@ -149,6 +149,11 @@ test('normalizeSettings keeps defaults for missing sections and valid engines', 
   assert.deepEqual(settings.layout.blocks, ['clocks', 'search', 'shortcuts']);
 });
 
+test('normalizeSettings keeps only real block names, not inherited ones or lookalikes', () => {
+  const raw = JSON.parse('{"layout":{"blocks":["__proto__","constructor","toString",["search"],null,"shortcuts"]}}');
+  assert.deepEqual(normalizeSettings(raw).settings.layout.blocks, ['shortcuts', 'clocks', 'search']);
+});
+
 test('every export format round-trips', () => {
   const settings = defaultSettings();
   for (const format of Object.keys(FORMATS)) {

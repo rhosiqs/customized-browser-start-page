@@ -853,7 +853,7 @@ export function normalizeSettings(input, { fallback = defaultSettings(), mergeDu
   }
 
   if (src.layout && typeof src.layout === 'object') {
-    const blocks = Array.isArray(src.layout.blocks) ? src.layout.blocks.filter((b) => b in BLOCKS) : [];
+    const blocks = Array.isArray(src.layout.blocks) ? src.layout.blocks.filter((b) => typeof b === 'string' && Object.hasOwn(BLOCKS, b)) : [];
     const unique = [...new Set(blocks)];
     for (const block of Object.keys(BLOCKS)) if (!unique.includes(block)) unique.push(block);
     out.layout.blocks = unique;
