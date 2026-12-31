@@ -1,7 +1,7 @@
 // Import flow: pick a backup file, choose which of its profiles to import, show what will change and what was
 // repaired or skipped, then merge, replace, or separate them as new profiles.
 import { FORMATS, countItems, detectFormat, keepSharedFrom, mergeSettings, normalizeSettings, parseBackup, readBackup, stripShared } from './core.js';
-import { h, icon, showModal } from './dom.js';
+import { closeAllModals, h, icon, isModalOpen, showModal } from './dom.js';
 import { importProfiles, store, update } from './state.js';
 import { toast } from './widgets.js';
 
@@ -60,6 +60,8 @@ export function reviewImport({ name, size, source }) {
   showModal({
     labelledBy: 'imp-title',
     className: 'import',
+    // Opened from Settings it sits over it, so Cancel goes back there; an import closes both.
+    nested: isModalOpen(),
     build(dialog, close) {
       const chosen = () => entries.filter((_, i) => selected.has(i));
       const reportList = (kind, title, iconName, rows) => rows.length ? h(`div.report.${kind}`, {},
@@ -113,25 +115,29 @@ export function reviewImport({ name, size, source }) {
             : `Import ${total} item${total === 1 ? '' : 's'}`;
       };
 
-      apply.addEventListener('click', () => {
+      apply.addEventListener('click', async () => {
         const picked = chosen();
         if (error || !picked.length) return;
-        if (mode === 'separate') {
-          const names = importProfiles(picked.map((e) => ({ name: e.name, icon: e.icon, settings: e.incoming })));
-          close();
-          toast(names.length === 1 ? `Imported profile ${names[0]}` : `Imported ${names.length} profiles`);
-          return;
-        }
+        // A failed save is reported by the page and leaves the review open.
+        apply.disabled = true;
+        const done = mode === 'separate' ? await addProfiles(picked) : await applyHere(picked);
+        if (!done) { renderApply(); return; }
+        closeAllModals();
+        toast(done);
+      });
+      const addProfiles = async (picked) => {
+        const names = await importProfiles(picked.map((e) => ({ name: e.name, icon: e.icon, settings: e.incoming })));
+        return names && (names.length === 1 ? `Imported profile ${names[0]}` : `Imported ${names.length} profiles`);
+      };
+      const applyHere = async (picked) => {
         // Replace keeps the shortcuts and launchers that show on all profiles, which belong to every profile; the
         // chosen profiles after the first are merged into the result.
         let next = mode === 'replace'
           ? keepSharedFrom(picked[0].incoming, store.settings)
           : mergeSettings(store.settings, picked[0].incoming);
         for (const entry of picked.slice(1)) next = mergeSettings(next, entry.incoming);
-        update(next);
-        close();
-        toast(mode === 'replace' ? 'Settings replaced from file' : 'Import merged');
-      });
+        return await update(next) && (mode === 'replace' ? 'Settings replaced from file' : 'Import merged');
+      };
 
       const sub = `${name} · read as ${FORMATS[format].label} · ${formatSize(size)}`;
       dialog.append(

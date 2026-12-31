@@ -20,9 +20,10 @@ async function readRaw(key) {
   }
 }
 
-async function writeRaw(key, value) {
-  if (chromeStore) return chromeStore.set({ [key]: value });
-  localStorage.setItem(key, JSON.stringify(value));
+// Writes one or more keys, in one call. Rejects when the browser refuses, for example because its storage is full.
+async function writeRaw(entries) {
+  if (chromeStore) return chromeStore.set(entries);
+  for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, JSON.stringify(value));
 }
 
 async function removeRaw(key) {
@@ -35,7 +36,7 @@ export async function loadProfiles() {
 }
 
 export function saveProfiles(profiles) {
-  return writeRaw(PROFILES_KEY, profiles);
+  return writeRaw({ [PROFILES_KEY]: profiles });
 }
 
 // What this page last read or wrote of the shared store, so a save writes it only when it changed.
@@ -47,24 +48,29 @@ async function loadShared() {
   return shared;
 }
 
-// A profile with nothing saved yet starts from the defaults. Shared items are joined in before normalizing.
+// A profile with nothing saved yet starts from the defaults. Shared items are joined in before normalizing. Shortcuts
+// saved twice stay twice: only an import merges them, and says so.
 export async function loadSettings(profileId) {
   const [raw, shared] = await Promise.all([readRaw(profileSettingsKey(profileId)), loadShared()]);
-  return normalizeSettings(joinShared(raw || defaultSettings(), shared)).settings;
+  return normalizeSettings(joinShared(raw || defaultSettings(), shared), { mergeDuplicates: false }).settings;
 }
 
-// Splits shared items out: the profile keeps stubs, the shared store keeps the items.
+// Splits shared items out: the profile keeps stubs, the shared store keeps the items. Both are written together.
 export async function saveSettings(profileId, settings) {
   const { profile, shared } = splitShared(settings);
+  const entries = { [profileSettingsKey(profileId)]: profile };
   const json = JSON.stringify(shared);
-  // Both writes start at once, so quick saves keep their order.
-  const writes = [];
   if (json !== lastShared) {
     lastShared = json;
-    writes.push(writeRaw(SHARED_KEY, shared));
+    entries[SHARED_KEY] = shared;
   }
-  writes.push(writeRaw(profileSettingsKey(profileId), profile));
-  return Promise.all(writes);
+  try {
+    await writeRaw(entries);
+  } catch (error) {
+    // Not known to be stored, so the next save writes it again.
+    if (lastShared === json) lastShared = '';
+    throw error;
+  }
 }
 
 export function removeSettings(profileId) {
@@ -77,7 +83,7 @@ export async function loadHistory() {
 }
 
 export function saveHistory(history) {
-  return writeRaw(HISTORY_KEY, history);
+  return writeRaw({ [HISTORY_KEY]: history });
 }
 
 // Calls back when another new tab changes the profile list, saves a profile's settings or changes the shared items,

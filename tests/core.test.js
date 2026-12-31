@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  DEFAULT_PROFILE_ID, FORMATS, bookmarkBarFolder, bookmarkDropPlace, bookmarkDropZone, bookmarkItems, findBookmarkFolder, backupFileName, buildBackup, readBackup, uniqueProfileName, SWATCHES, changedSharedItems, clone, emptyShared, sharedEditPrompt, colorIcon, defaultProfiles, joinShared, keepSharedFrom, letterOf, nextProfileName, normalizeIcon, normalizeProfiles, normalizeShared, profileIcon, splitShared, stripShared, siteIcon, profileOfSettingsKey, profileSettingsKey, clockLabel, colorOf, iconTone, clockParts, countItems, firstGraphemes, zoneAbbreviation, zoneFromAbbreviation, defaultSettings, detectFormat, historyMatches, isImageDataUrl, isValidEngineUrl, mergeSettings, moveItem,
+  NAME_MAX, findZone, isEqual, mergeEdits, placePopup, DEFAULT_PROFILE_ID, FORMATS, bookmarkBarFolder, bookmarkDropPlace, bookmarkDropZone, bookmarkItems, findBookmarkFolder, backupFileName, buildBackup, readBackup, uniqueProfileName, SWATCHES, changedSharedItems, clone, emptyShared, sharedEditPrompt, colorIcon, defaultProfiles, joinShared, keepSharedFrom, letterOf, nextProfileName, normalizeIcon, normalizeProfiles, normalizeShared, profileIcon, splitShared, stripShared, siteIcon, profileOfSettingsKey, profileSettingsKey, clockLabel, colorOf, iconTone, clockParts, countItems, firstGraphemes, zoneAbbreviation, zoneFromAbbreviation, defaultSettings, detectFormat, historyMatches, isImageDataUrl, isValidEngineUrl, mergeSettings, moveItem,
   nameFromUrl, normalizeDoi, normalizeHex, pageNameFromHtml, normalizeHttpUrl, normalizeSettings, parseBackup, readableOn, recordHistory, relativeZone, routeQuery, serialize
 } from '../src/core.js';
 
@@ -832,4 +832,102 @@ test('mixHex, colorPalette and shadesOf build the color picker palette', async (
   assert.equal(shades.length, 9);
   assert.equal(shades[4].hex, '#2980b9');
   assert.equal(new Set(shades.map((c) => c.hex)).size, 9);
+});
+
+test('isEqual compares by content, whatever the key order', () => {
+  assert.ok(isEqual({ a: 1, b: [1, { c: '' }] }, { b: [1, { c: '' }], a: 1 }));
+  assert.ok(!isEqual({ a: 1 }, { a: 1, b: undefined }));
+  assert.ok(!isEqual([1, 2], [2, 1]));
+  assert.ok(!isEqual([], {}));
+  assert.ok(!isEqual(null, {}));
+});
+
+test('mergeEdits keeps what another tab saved and applies only what the draft changed', () => {
+  const base = defaultSettings();
+  const item = (id, name = id) => ({ id, name, url: `https://${id}.example/`, category: '', icon: siteIcon() });
+  base.shortcuts = [item('a'), item('b'), item('c')];
+  const mine = clone(base);
+  mine.theme = 'dark';
+  mine.shortcuts = [item('a', 'A mine'), item('c'), item('new-mine')];
+  const theirs = clone(base);
+  theirs.accent = 'brown';
+  theirs.theme = 'light';
+  theirs.shortcuts = [item('c', 'C theirs'), item('a'), item('b'), item('new-theirs')];
+  theirs.layout.rows = 4;
+  mine.layout.perRow = 6;
+  const merged = mergeEdits(base, mine, theirs);
+  assert.equal(merged.theme, 'dark');
+  assert.equal(merged.accent, 'brown');
+  assert.deepEqual([merged.layout.rows, merged.layout.perRow], [4, 6]);
+  // b was removed here; the order follows the side that moved something.
+  assert.deepEqual(merged.shortcuts.map((s) => s.name), ['C theirs', 'A mine', 'new-theirs', 'new-mine']);
+});
+
+test('mergeEdits: one side unchanged gives the other, and a removal elsewhere holds unless the item was edited here', () => {
+  const base = { shortcuts: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], clocks: { world: [{ city: '', tz: 'UTC' }] } };
+  const theirs = { ...clone(base), shortcuts: [] };
+  assert.deepEqual(mergeEdits(base, clone(base), theirs), theirs);
+  assert.deepEqual(mergeEdits(base, theirs, clone(base)), theirs);
+  const mine = clone(base);
+  mine.shortcuts[0].name = 'A edited';
+  mine.clocks.world = [];
+  const merged = mergeEdits(base, mine, theirs);
+  assert.deepEqual(merged.shortcuts, [{ id: 'a', name: 'A edited' }]);
+  assert.deepEqual(merged.clocks.world, []);
+});
+
+test('mergeEdits drops a flag removed here (sharing turned off)', () => {
+  const base = { engines: { web: { list: [{ id: 'x', name: 'X' }], default: 'x', shared: true } } };
+  const mine = clone(base);
+  delete mine.engines.web.shared;
+  const theirs = clone(base);
+  theirs.engines.web.list.push({ id: 'y', name: 'Y' });
+  assert.deepEqual(mergeEdits(base, mine, theirs), { engines: { web: { list: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }], default: 'x' } } });
+});
+
+test('saved settings load with duplicate shortcuts intact, an import merges them and says so', () => {
+  const twice = { version: 9, shortcuts: [{ id: 's1', name: 'Same', url: 'https://same.example/' }, { id: 's2', name: 'Same', url: 'https://same.example/' }] };
+  assert.equal(normalizeSettings(twice, { mergeDuplicates: false }).settings.shortcuts.length, 2);
+  const imported = normalizeSettings(twice);
+  assert.equal(imported.settings.shortcuts.length, 1);
+  assert.equal(imported.report.fixed.length, 1);
+});
+
+test('names up to NAME_MAX are stored whole', () => {
+  const shortcut = { name: 's'.repeat(NAME_MAX.shortcut), url: 'https://a.example/', category: 'c'.repeat(NAME_MAX.category) };
+  const launcher = { name: 'l'.repeat(NAME_MAX.launcher), links: [{ name: 'k'.repeat(NAME_MAX.link), url: 'https://a.example/' }] };
+  const { settings } = normalizeSettings({ version: 9, shortcuts: [shortcut], launchers: [launcher] });
+  assert.equal(settings.shortcuts[0].name, shortcut.name);
+  assert.equal(settings.shortcuts[0].category, shortcut.category);
+  assert.equal(settings.launchers[0].name, launcher.name);
+  assert.equal(settings.launchers[0].links[0].name, launcher.links[0].name);
+});
+
+test('findZone takes abbreviations, zone names, zone cities and other cities in English or Chinese', () => {
+  const zones = ['Asia/Taipei', 'America/New_York', 'Europe/Paris'];
+  assert.deepEqual(findZone('pdt', zones), { tz: 'America/Los_Angeles', city: '' });
+  assert.deepEqual(findZone('asia/taipei', zones), { tz: 'Asia/Taipei', city: '' });
+  assert.deepEqual(findZone(' new york ', zones), { tz: 'America/New_York', city: '' });
+  assert.deepEqual(findZone('boston', zones), { tz: 'America/New_York', city: 'Boston' });
+  assert.deepEqual(findZone('sf', zones), { tz: 'America/Los_Angeles', city: 'San Francisco' });
+  assert.deepEqual(findZone('台北', zones), { tz: 'Asia/Taipei', city: '台北' });
+  assert.equal(findZone('Atlantis', zones), null);
+  assert.equal(findZone('  ', zones), null);
+});
+
+test('mergeSettings adds a clock for another city in a zone already listed', () => {
+  const current = defaultSettings();
+  const incoming = clone(current);
+  incoming.clocks.world.push({ city: 'Boston', tz: 'America/New_York' }, { city: 'New York', tz: 'America/New_York' });
+  assert.deepEqual(mergeSettings(current, incoming).clocks.world.map((c) => c.city), ['', '', '', 'Boston']);
+});
+
+test('placePopup goes below, else above, else as low as fits, and stays inside', () => {
+  const bounds = { left: 0, top: 0, right: 500, bottom: 500 };
+  const at = (top, left = 20) => ({ left, top, right: left + 40, bottom: top + 40 });
+  assert.deepEqual(placePopup({ anchor: at(20), width: 280, height: 300, bounds }), { left: 20, top: 66, maxHeight: 484 });
+  assert.equal(placePopup({ anchor: at(400), width: 280, height: 300, bounds }).top, 94);
+  assert.equal(placePopup({ anchor: at(220), width: 280, height: 300, bounds }).top, 192);
+  assert.equal(placePopup({ anchor: at(20, 400), width: 280, height: 300, bounds }).left, 212);
+  assert.equal(placePopup({ anchor: at(220), width: 280, height: 900, bounds }).top, 8);
 });

@@ -18,7 +18,7 @@ To see real behavior (favicons, `chrome.storage`), load the folder unpacked at `
 
 ## Architecture
 
-- `src/core.js` holds all pure logic (no DOM, no `chrome.*`) and is the only file under unit test. Put testable logic there.
+- `src/core.js` holds all pure logic (no DOM, no `chrome.*`); it and its city list (`src/cities.js`, data only) are the files under unit test. Put testable logic there.
 - `normalizeSettings` is the single gate for stored, imported and cross-tab settings. It returns `{ settings, report }`, and the report doubles as the import review.
 - **Schema migrations:** `SCHEMA_VERSION` in `core.js` is separate from the release version. When a default changes and existing saves should follow it, bump `SCHEMA_VERSION` and add a version-gated migration in `normalizeSettings`, plus a test. Past examples are starter shortcut icons (v2), seconds on (v3), default world clocks (v4), unlabeled default clocks (v5), the Master Journal List `?issn=` URL (v6), the dark theme's `#333333` background (v8) and icon objects replacing the per-place icon fields (v9).
 - `state.js`: every mutation goes through `update()` (clone → save → notify). `main.js` re-renders on notify. The search block is built once, so typed text and focus survive re-renders.

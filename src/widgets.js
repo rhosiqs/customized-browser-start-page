@@ -1,5 +1,5 @@
 // Reusable pieces built on dom.js: shortcut badges, color pickers, listbox dropdowns, text edited in place, toasts.
-import { SWATCHES, colorOf, colorPalette, firstGraphemes, iconTone, letterOf, normalizeHex, readableOn, shadesOf } from './core.js';
+import { SWATCHES, colorOf, colorPalette, firstGraphemes, iconTone, letterOf, normalizeHex, placePopup, readableOn, shadesOf } from './core.js';
 import { grip, h, icon } from './dom.js';
 import { faviconUrl, siteIconSources } from './storage.js';
 
@@ -177,6 +177,13 @@ function sortKeyOf(item) {
   if (!sortKeys.has(item)) sortKeys.set(item, `o:${(sortKeyCount += 1)}`);
   return sortKeys.get(item);
 }
+// The nearest box around el that scrolls up and down.
+function scrollParent(el) {
+  let box = el.parentElement;
+  while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+  return box;
+}
+
 export function sortHandle({ item, index, count, label, onMove }) {
   const key = sortKeyOf(item);
   const refocus = () => document.querySelector(`.sort-handle[data-sort-key="${CSS.escape(key)}"]`)?.focus();
@@ -203,21 +210,47 @@ export function sortHandle({ item, index, count, label, onMove }) {
     event.preventDefault();
     const others = [...row.parentElement.children].filter((el) => el !== row && el.matches('[data-sort-row]'));
     const startY = event.clientY;
+    let pointerY = startY;
     let to = index;
+    // Near the top or bottom edge of its scrolling box the list scrolls by itself, faster closer to the edge.
+    const scroller = scrollParent(row);
+    const startScroll = scroller?.scrollTop ?? 0;
+    const maxScroll = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+    let frame = 0;
     const clear = () => others.forEach((el) => el.classList.remove('drop-before', 'drop-after'));
-    const onPointerMove = (e) => {
-      row.classList.add('sorting');
-      row.style.transform = `translateY(${e.clientY - startY}px)`;
-      to = others.filter((el) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; }).length;
+    const follow = () => {
+      row.style.transform = `translateY(${pointerY - startY + (scroller?.scrollTop ?? 0) - startScroll}px)`;
+      to = others.filter((el) => { const r = el.getBoundingClientRect(); return pointerY > r.top + r.height / 2; }).length;
       clear();
       if (to === index) return;
       if (to < others.length) others[to].classList.add('drop-before');
       else others[others.length - 1]?.classList.add('drop-after');
     };
+    const autoScroll = () => {
+      frame = 0;
+      if (!scroller) return;
+      const box = scroller.getBoundingClientRect();
+      const edge = 48;
+      const past = pointerY < box.top + edge ? pointerY - box.top - edge : Math.max(0, pointerY - box.bottom + edge);
+      if (!past) return;
+      const step = Math.sign(past) * Math.min(16, Math.ceil(Math.abs(past) / 4));
+      // The dragged row can reach past the end of the list; the box must not grow with it.
+      scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + step));
+      follow();
+      frame = requestAnimationFrame(autoScroll);
+    };
+    const onPointerMove = (e) => {
+      pointerY = e.clientY;
+      row.classList.add('sorting');
+      follow();
+      frame ||= requestAnimationFrame(autoScroll);
+    };
     const finish = (commit) => {
+      cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey, true);
       row.classList.remove('sorting');
       row.style.transform = '';
       clear();
@@ -225,9 +258,12 @@ export function sortHandle({ item, index, count, label, onMove }) {
     };
     const onUp = () => finish(true);
     const onCancel = () => finish(false);
+    // Escape drops the drag, not the dialog around the list.
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey, true);
   });
   return handle;
 }
@@ -239,8 +275,10 @@ export function swatchPicker({ value, onChange, size = '', label = 'Color' }) {
 }
 
 // Color picker that shows the first two options and a + button. The + opens a popup with the
-// other options and a #HEX field. options: [{ value, label, fill, fg? }] (fg: text on fill, for the + mark); onChange gets a value or '#rrggbb'.
-export function colorChoice({ value, options, onChange, size = '', label = 'Color' }) {
+// other options and a #HEX field. options: [{ value, label, fill, fg? }] (fg: text on fill, for the + mark); onChange
+// gets a value or '#rrggbb'. After a pick focus is on the control showing it; focusKey lets the settings panel put it
+// back there after it re-renders.
+export function colorChoice({ value, options, onChange, size = '', label = 'Color', focusKey = '' }) {
   const group = h('div.swatches.color-choice', { role: 'group', 'aria-label': label });
   const sized = size ? `.${size}` : '';
   let current = value;
@@ -250,21 +288,43 @@ export function colorChoice({ value, options, onChange, size = '', label = 'Colo
     close(false);
     current = next;
     render();
+    group.querySelector(':scope > [aria-pressed="true"]')?.focus({ preventScroll: true });
     onChange(next);
   };
   const swatchButton = (option) => h(`button.swatch${sized}`, {
     type: 'button', 'aria-label': option.label, 'aria-pressed': String(option.value === current),
+    dataset: focusKey ? { focusKey: `${focusKey}:${option.value}` } : {},
     onclick: () => pick(option.value)
   }, h('span', { style: { background: option.fill } }));
 
   const onOutside = (event) => { if (!group.contains(event.target)) close(false); };
+  // Escape closes the popup, not the dialog around it, wherever focus is.
+  const onEscape = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
+  };
   function close(refocus) {
     if (!pop) return;
     pop.remove();
     pop = null;
     document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onEscape, true);
+    document.removeEventListener('scroll', place, true);
+    window.removeEventListener('resize', place);
     more.setAttribute('aria-expanded', 'false');
     if (refocus) more.focus();
+  }
+  // The popup is placed in the window (position: fixed), so a scrolling section doesn't cut it off; it stays inside its
+  // dialog, or the window. Inside a dialog fixed counts from the dialog's corner, so that corner is measured first.
+  function place() {
+    if (!group.isConnected) { close(false); return; }
+    const box = group.closest('.dialog')?.getBoundingClientRect() || { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    Object.assign(pop.style, { left: '0px', top: '0px', maxHeight: '' });
+    const origin = pop.getBoundingClientRect();
+    const spot = placePopup({ anchor: group.getBoundingClientRect(), width: origin.width, height: origin.height, bounds: box });
+    Object.assign(pop.style, { left: `${spot.left - origin.left}px`, top: `${spot.top - origin.top}px`, maxHeight: `${spot.maxHeight}px` });
   }
   const open = () => {
     const hex = normalizeHex(current);
@@ -278,19 +338,18 @@ export function colorChoice({ value, options, onChange, size = '', label = 'Colo
       let v = field.value.trim();
       if (v && v[0] !== '#') v = `#${v}`;
       const next = normalizeHex(v);
-      if (next) { pick(next); more.focus(); return; }
+      if (next) { pick(next); return; }
       field.setAttribute('aria-invalid', 'true');
       msg.hidden = false;
     };
     const cell = (color) => h('button.palette-cell', {
       type: 'button', 'aria-label': `${color.label} (${color.hex})`, title: color.hex, 'aria-pressed': String(color.hex === hex),
       style: { background: color.hex, color: readableOn(color.hex) },
-      onclick: () => { pick(color.hex); more.focus(); }
+      onclick: () => pick(color.hex)
     });
     pop = h('div.color-pop', {
       role: 'dialog', 'aria-label': `More ${label.toLowerCase()} options`,
       onkeydown: (event) => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
         // Keep Enter in the HEX field from submitting the form or popover around the picker.
         if (event.key === 'Enter' && event.target === field) { event.preventDefault(); event.stopPropagation(); apply(); }
       }
@@ -303,24 +362,24 @@ export function colorChoice({ value, options, onChange, size = '', label = 'Colo
       hex ? h('div.palette.shades', { role: 'group', 'aria-label': 'Lighter and darker' }, ...shadesOf(hex).map(cell)) : null,
       h('div.color-pop-hex', {},
         // The browser's own picker, for any color at all.
-        h('input.color-well', { type: 'color', value: hex || '#808080', 'aria-label': `${label}: pick any color`, title: 'Pick any color', onchange: (event) => { pick(event.target.value); more.focus(); } }),
+        h('input.color-well', { type: 'color', value: hex || '#808080', 'aria-label': `${label}: pick any color`, title: 'Pick any color', onchange: (event) => pick(event.target.value) }),
         field,
         h('button.btn.outline.small', { type: 'button', onclick: apply }, 'Apply')),
       msg);
     group.append(pop);
     more.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', onOutside, true);
-    // Open upward when the popup would run past the bottom of a scrolling dialog or the page.
-    let box = group.parentElement;
-    while (box && box !== document.body && !/(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-    const limit = box && box !== document.body ? box.getBoundingClientRect().bottom : window.innerHeight;
-    if (pop.getBoundingClientRect().bottom > limit) pop.classList.add('up');
-    (pop.querySelector('[aria-pressed="true"]') || field).focus();
+    place();
+    document.addEventListener('keydown', onEscape, true);
+    document.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    (pop.querySelector('[aria-pressed="true"]') || field).focus({ preventScroll: true });
   };
 
   // The + button carries a custom or popup color, so the current choice always shows.
   const more = h(`button.swatch.more${sized}`, {
     type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+    dataset: focusKey ? { focusKey: `${focusKey}:more` } : {},
     onclick: () => (pop ? close(true) : open())
   });
   function render() {
@@ -446,8 +505,8 @@ export function dropdown({ labelId, value, options, onChange, align = 'start', b
 // Tab or Enter keeps the change; Escape drops it. `check` returns { ok, value } or { ok: false, msg };
 // `display` turns the stored value into the text shown (a host for an address). onCommit(value, how) gets how
 // the edit ended ('key', 'focus' = focus moved to another control, 'blank' = a click on empty space) and may
-// return false to refuse the change. onEdit runs when editing starts.
-export function inlineText({ value, label, onCommit, onEdit = null, display = (v) => v, type = 'text', className = '', maxlength = null, placeholder = '',
+// return false to refuse the change. onEdit runs when editing starts; onEnter after Enter ended it (a new row's next field).
+export function inlineText({ value, label, onCommit, onEdit = null, onEnter = null, display = (v) => v, type = 'text', className = '', maxlength = null, placeholder = '',
   check = (v) => (v.trim() ? { ok: true, value: v.trim() } : { ok: false, msg: 'Enter a name.' }) }) {
   const wrap = h('span.inline-edit', { class: className });
   // An empty value shows the placeholder, muted, so there is still something to click.
@@ -477,7 +536,9 @@ export function inlineText({ value, label, onCommit, onEdit = null, display = (v
       }
     };
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') { event.preventDefault(); finish(true, 'key'); }
+      // While an input method is composing (Chinese, Japanese…), Enter and Escape belong to it.
+      if (event.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); finish(true, 'key'); onEnter?.(); }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false, 'key'); }
     });
     input.addEventListener('blur', (event) => finish(true, event.relatedTarget ? 'focus' : 'blank'));
@@ -492,17 +553,21 @@ export function inlineText({ value, label, onCommit, onEdit = null, display = (v
 }
 
 let toastTimer = null;
-// action: { label, run } adds a button (such as Undo) and keeps the toast up longer.
-export function toast(message, action = null) {
+let toastCount = 0;
+// action: { label, run } adds a button (such as Undo) and keeps the toast up longer. Returns a function that takes this
+// toast away, if it is still the one shown.
+export function toast(message, action = null, duration = action ? 8000 : 2600) {
   const el = document.getElementById('toast');
-  const hide = () => { el.hidden = true; };
+  const id = (toastCount += 1);
+  const hide = () => { if (id === toastCount) el.hidden = true; };
   el.replaceChildren(message);
   if (action) {
     el.append(h('button.toast-action', { type: 'button', onclick: () => { hide(); action.run(); } }, action.label));
   }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hide, action ? 8000 : 2600);
+  toastTimer = setTimeout(hide, duration);
+  return hide;
 }
 
 // Navigate the current tab, or a background tab when the user holds Ctrl/⌘ or middle-clicks.

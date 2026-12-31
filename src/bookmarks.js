@@ -1,4 +1,4 @@
-// Optional bookmarks bar at the top of the page (Settings › Layout): the browser's own bookmarks bar folder,
+// Optional bookmarks bar at the top of the page (Settings › Appearance): the browser's own bookmarks bar folder,
 // read and changed with the optional "bookmarks" permission. It works like Chrome's own bar: pointing at a folder
 // opens its menu, items that don't fit go under », a right-click menu edits, adds and deletes (with Undo), and
 // bookmarks are dragged to reorder them or move them into folders.
