@@ -628,9 +628,9 @@ input:focus-visible { outline-offset: 2px; }
 .flyout { position: absolute; left: -12px; bottom: 40px; z-index: 10; padding-bottom: 14px; }
 .flyout[hidden] { display: none; }
 .flyout-card {
-  width: 288px;
+  width: 320px;
   max-height: calc(100vh - 84px);
-  overflow-y: auto;
+  overflow: hidden auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -663,8 +663,13 @@ input:focus-visible { outline-offset: 2px; }
 .flyout-link:hover { background: var(--surface); color: var(--ink); }
 .flyout-link .badge { width: 28px; height: 28px; border-radius: 6px; font-size: 13px; background: var(--surface); color: var(--sub); border: 0; }
 .flyout-link .badge img { width: 18px; height: 18px; object-fit: contain; }
-.flyout-link .name { flex: 1; font-size: 14px; font-weight: 700; }
+/* A link's name sits above its address, one line each; what doesn't fit ends in an ellipsis. */
+.flyout-link .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.flyout-link .name, .flyout-link .host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+.flyout-link .name { font-size: 14px; font-weight: 700; }
 .flyout-link .host { font-size: 12px; color: var(--muted); }
+.profile-item .name { flex: 1; }
+.profile-item .host { flex: none; }
 .flyout-empty { padding: 10px 8px; font-size: 13px; color: var(--muted); }
 
 /* ---------- Dialogs ---------- */

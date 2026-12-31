@@ -130,8 +130,9 @@ function launcher(group) {
   const links = group.links.length
     ? group.links.map((link) => h('a.flyout-link', { href: link.url },
       badge({ name: link.name, url: link.url, color: null }),
-      h('span.name', {}, link.name),
-      h('span.host', {}, hostOf(link.url))))
+      h('span.text', {},
+        h('span.name', {}, link.name),
+        h('span.host', {}, hostOf(link.url)))))
     : [h('p.flyout-empty', {}, 'No links yet.')];
 
   const flyout = h('div.flyout', { id: flyoutId, hidden: !open },
